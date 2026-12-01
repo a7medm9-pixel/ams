@@ -1,5 +1,6 @@
 import type { Db } from '../db';
 import { config } from '../env';
+import { loadSettings } from '../settings';
 import { APP_VERSION } from '@/lib/version';
 import { backupConfigFromEnv } from './backup-job';
 import { readBackupStatus, type BackupStatus } from './backup';
@@ -42,6 +43,7 @@ export async function getSystemStatus(db: Db, now = new Date()): Promise<SystemS
     if (last?.ok && last.verified === null) warnings.push('آخر نسخة لم تُختبر بالاسترجاع: اضبط المتغيّر BACKUP_VERIFY_URL ليُجرى اختبار استرجاع تلقائي.');
   }
   if (q.n > 0 && q.oldest && now.getTime() - new Date(q.oldest).getTime() > 30 * 60_000) warnings.push(`هناك ${q.n} رسالة في طابور الإرسال منذ أكثر من 30 دقيقة — تحقق من عامل الخلفية ومن إعداد مزود واتساب.`);
+  if (!(await loadSettings(db)).get<string>('company.whatsapp_number')) warnings.push('رقم واتساب الرسمي غير مضبوط: لا يظهر زر «تواصل معنا عبر واتساب» للعملاء في صفحات التتبع. اضبطه من الإعدادات ← الشركة والهوية.');
   if (config.isProd && !config.trustProxy) warnings.push('إعداد TRUST_PROXY غير مفعّل: عنوان IP في سجل العمليات وسجل الدخول لن يُسجَّل (فعّله فقط خلف وكيل عكسي موثوق).');
   if (config.isProd && !config.appUrl.startsWith('https://')) warnings.push('عنوان التطبيق APP_URL ليس HTTPS — روابط التتبع والاستعادة يجب أن تكون عبر HTTPS.');
 

@@ -1,3 +1,4 @@
+import './load-env';
 import { writeFileSync } from 'node:fs';
 import { getDb } from '../src/server/db';
 import { migrate } from '../src/server/db/migrate';

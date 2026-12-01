@@ -1,3 +1,4 @@
+import './load-env';
 import { restoreBackup } from '../src/server/ops/backup';
 
 /**

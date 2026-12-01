@@ -64,9 +64,39 @@ export interface PublicOrder {
   paymentStatus: string;
   paymentLabel: string;
   governorate: string | null;
-  items: { name: string; qty: number; cancelled: number; returned: number; delivered: number }[];
+  items: PortalItem[];
+  /** false when product names are withheld from the public link (they are shown in "my orders" after phone verification) */
+  itemNamesShown: boolean;
   timeline: PublicTimelineEntry[];
   feedback: { submitted: boolean; expired: boolean; url: string | null } | null;
+}
+
+export interface PortalItem {
+  /** null on the public link unless `tracking.show_item_names` is on (the page then shows "منتج 1، منتج 2…") */
+  name: string | null;
+  qty: number;
+  cancelled: number;
+  returned: number;
+  delivered: number;
+}
+
+/** Quantities per order line (no prices, costs, links or supplier data), for one or more orders. */
+async function loadPortalItems(q: Queryable, orderIds: string[], withNames: boolean): Promise<Map<string, PortalItem[]>> {
+  const out = new Map<string, PortalItem[]>();
+  if (!orderIds.length) return out;
+  const rows = (
+    await q.query<any>(
+      `SELECT oi.order_id, oi.name, oi.qty, oi.qty_cancelled, oi.qty_returned,
+              COALESCE((SELECT SUM(di.qty_delivered) FROM delivery_items di WHERE di.order_item_id = oi.id), 0)::int AS delivered
+         FROM order_items oi WHERE oi.order_id = ANY($1::uuid[]) ORDER BY oi.order_id, oi.position, oi.created_at`,
+      [orderIds],
+    )
+  ).rows;
+  for (const i of rows) {
+    const item: PortalItem = { name: withNames ? i.name : null, qty: i.qty, cancelled: i.qty_cancelled, returned: i.qty_returned, delivered: i.delivered };
+    out.set(i.order_id, [...(out.get(i.order_id) ?? []), item]);
+  }
+  return out;
 }
 
 async function feedbackInfo(q: Queryable, orderId: string, now: Date) {
@@ -97,14 +127,8 @@ export async function trackByToken(db: Db, rawToken: string, env: PortalEnv = {}
     throw notFound('الطلب');
   }
   const s = await loadSettings(db);
-  const items = (
-    await db.query<any>(
-      `SELECT oi.name, oi.qty, oi.qty_cancelled, oi.qty_returned,
-              COALESCE((SELECT SUM(di.qty_delivered) FROM delivery_items di WHERE di.order_item_id = oi.id), 0)::int AS delivered
-         FROM order_items oi WHERE oi.order_id = $1 ORDER BY oi.position, oi.created_at`,
-      [o.id],
-    )
-  ).rows;
+  const showNames = s.get<boolean>('tracking.show_item_names');
+  const items = (await loadPortalItems(db, [o.id], showNames)).get(o.id) ?? [];
   const events = (
     await db.query<any>(
       `SELECT status_key, qty_reached, qty_total, title, note, occurred_at, source
@@ -139,7 +163,8 @@ export async function trackByToken(db: Db, rawToken: string, env: PortalEnv = {}
     paymentStatus: o.payment_status,
     paymentLabel: PAYMENT_LABEL_PUBLIC_AR[o.payment_status] ?? '',
     governorate: s.get<boolean>('tracking.show_governorate') ? (o.delivery_governorate ?? null) : null,
-    items: items.map((i) => ({ name: i.name, qty: i.qty, cancelled: i.qty_cancelled, returned: i.qty_returned, delivered: i.delivered })),
+    items,
+    itemNamesShown: showNames,
     timeline,
     feedback: await feedbackInfo(db, o.id, now),
   };
@@ -315,6 +340,8 @@ export interface MyOrder {
   eta: { from: string | null; to: string | null; at: string | null };
   deliveredAt: string | null;
   itemsCount: number;
+  /** product names and quantities: the phone was verified, so the details withheld from the public link are shown here (§4) */
+  items: PortalItem[];
   paymentStatus: string;
   paymentLabel: string;
   money: { currency: string; total: string; paid: string; remaining: string; credit: string } | null;
@@ -336,6 +363,7 @@ export async function myOrders(db: Db, session: Pick<CustomerSession, 'phone'>, 
     )
   ).rows;
   const fin = await loadOrderFinance(db, rows.map((r) => r.id));
+  const itemsOf = await loadPortalItems(db, rows.map((r) => r.id), true);
   const orders: MyOrder[] = [];
   for (const r of rows) {
     const f = fin.get(r.id);
@@ -350,6 +378,7 @@ export async function myOrders(db: Db, session: Pick<CustomerSession, 'phone'>, 
       eta: closed ? { from: null, to: null, at: null } : { from: iso(r.eta_from), to: iso(r.eta_to), at: iso(r.expected_at) },
       deliveredAt: iso(r.delivered_at),
       itemsCount: r.items_count,
+      items: itemsOf.get(r.id) ?? [],
       paymentStatus: r.payment_status,
       paymentLabel: PAYMENT_LABEL_PUBLIC_AR[r.payment_status] ?? '',
       money: f ? { currency: f.currency, total: fixed(f.netValueCcy), paid: fixed(f.paidApprovedCcy), remaining: fixed(f.balance.remaining), credit: fixed(f.balance.creditBalance) } : null,

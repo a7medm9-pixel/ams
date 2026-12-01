@@ -1,3 +1,4 @@
+import './load-env';
 import { randomBytes } from 'node:crypto';
 import { createInterface } from 'node:readline/promises';
 import { getDb } from '../src/server/db';

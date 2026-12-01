@@ -43,7 +43,7 @@ export const SETTING_DEFS = [
   def({ key: 'company.name', group: 'الشركة والهوية', label: 'اسم الشركة', type: 'string', default: 'AS GROUP', schema: str.min(1) }),
   def({ key: 'company.tagline', group: 'الشركة والهوية', label: 'العبارة التسويقية', type: 'string', default: 'طلباتك أقرب إليك', schema: str }),
   def({ key: 'company.whatsapp_number', group: 'الشركة والهوية', label: 'رقم واتساب الرسمي (بصيغة دولية بدون +)', description: 'مثال: 963933000000 — يُعتمد لزر التواصل في البوابة', type: 'string', default: '', schema: z.string().regex(/^\d{8,15}$/).or(z.literal('')) }),
-  def({ key: 'company.support_text', group: 'الشركة والهوية', label: 'نص الدعم في البوابة', type: 'text', default: 'للاستفسار تواصل معنا عبر واتساب.', schema: z.string().max(1000) }),
+  def({ key: 'company.support_text', group: 'الشركة والهوية', label: 'نص الدعم في البوابة', type: 'text', description: 'يظهر في الصفحة الرئيسية وصفحة التتبع. اجعله عاماً (لا يذكر واتساب) ما لم يُضبط رقم واتساب الرسمي، لأن زر واتساب لا يظهر بدون الرقم.', default: 'للاستفسار عن طلبك تواصل معنا واذكر رقم الطلب.', schema: z.string().max(1000) }),
   def({ key: 'brand.primary', group: 'الشركة والهوية', label: 'اللون الأساسي (كحلي)', type: 'string', default: '#10243B', schema: z.string().regex(/^#[0-9a-fA-F]{6}$/) }),
   def({ key: 'brand.accent', group: 'الشركة والهوية', label: 'لون التمييز (ذهبي)', type: 'string', default: '#C6A469', schema: z.string().regex(/^#[0-9a-fA-F]{6}$/) }),
   def({ key: 'locale.default_timezone', group: 'الشركة والهوية', label: 'المنطقة الزمنية الافتراضية للموظفين الجدد', type: 'enum', options: ['Asia/Damascus', 'Asia/Dubai', 'Asia/Shanghai'], default: 'Asia/Damascus', schema: z.enum(['Asia/Damascus', 'Asia/Dubai', 'Asia/Shanghai']) }),
@@ -93,6 +93,15 @@ export const SETTING_DEFS = [
   // ── tracking ──
   def({ key: 'tracking.eta_window_days_fast', group: 'التتبع والمواعيد', label: 'نافذة الوصول التقديرية — شحن سريع (± أيام)', type: 'number', default: 3, schema: z.number().int().min(0).max(60) }),
   def({ key: 'tracking.eta_window_days_slow', group: 'التتبع والمواعيد', label: 'نافذة الوصول التقديرية — شحن بطيء (± أيام)', type: 'number', default: 10, schema: z.number().int().min(0).max(120) }),
+  def({
+    key: 'tracking.show_item_names',
+    group: 'التتبع والمواعيد',
+    label: 'إظهار أسماء المنتجات في صفحة التتبع العامة',
+    type: 'boolean',
+    default: false,
+    schema: z.boolean(),
+    description: 'معطّل افتراضياً: الرابط العام يعرض «منتج ١، منتج ٢…» مع الكميات وحالة التسليم فقط، وتظهر الأسماء للعميل في «طلباتي» بعد التحقق برمز الهاتف.',
+  }),
   def({ key: 'tracking.show_governorate', group: 'التتبع والمواعيد', label: 'إظهار المحافظة في صفحة التتبع العامة', type: 'boolean', default: false, schema: z.boolean() }),
   def({ key: 'tracking.feedback_link_days', group: 'التتبع والمواعيد', label: 'صلاحية رابط التقييم (أيام)', type: 'number', default: 30, schema: z.number().int().min(1).max(365) }),
 

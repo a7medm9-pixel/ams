@@ -140,7 +140,7 @@ export function TrackingView({ order: o, cfg }: { order: PublicOrder; cfg: Publi
             return (
               <div className="part-row" key={n}>
                 <div>
-                  <div style={{ fontWeight: 600 }}>{i.name}</div>
+                  <div style={{ fontWeight: 600 }}>{i.name ?? `منتج ${n + 1}`}</div>
                   <div className="faint" style={{ fontSize: '.8rem' }}>
                     الكمية: <span className="num">{active}</span>
                     {i.cancelled > 0 && <> · ملغى <span className="num">{i.cancelled}</span></>}
@@ -151,6 +151,11 @@ export function TrackingView({ order: o, cfg }: { order: PublicOrder; cfg: Publi
               </div>
             );
           })}
+          {!o.itemNamesShown && (
+            <p className="faint" style={{ fontSize: '.8rem', margin: '.5rem 0 .2rem' }}>
+              لحماية خصوصيتك لا تظهر أسماء المنتجات في هذا الرابط. لعرضها مع المبالغ ادخل إلى <Link href="/my-orders">«طلباتي»</Link> برقم هاتفك.
+            </p>
+          )}
         </div>
       </section>
 
@@ -166,6 +171,11 @@ export function TrackingView({ order: o, cfg }: { order: PublicOrder; cfg: Publi
       <section className="card" style={{ padding: '1rem 1.1rem' }}>
         <strong>تحتاج مساعدة؟</strong>
         {cfg.supportText && <p className="muted" style={{ margin: '.2rem 0 .7rem' }}>{cfg.supportText}</p>}
+        {!cfg.whatsappNumber && (
+          <p className="muted" style={{ margin: '.2rem 0 .7rem' }}>
+            رقم طلبك: <b className="ltr">{o.ref}</b>
+          </p>
+        )}
         <div className="row wrap">
           <SupportButton cfg={cfg} text={`مرحباً، أستفسر عن طلبي ${o.ref}`} />
           <Link href="/my-orders" className="btn btn-lg">طلباتي</Link>

@@ -1,3 +1,4 @@
+import './load-env';
 import { getDb } from '../src/server/db';
 import { backupConfigFromEnv } from '../src/server/ops/backup-job';
 import { BackupError, createBackup, pruneBackups, recordBackupStatus, verifyBackup } from '../src/server/ops/backup';

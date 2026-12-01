@@ -56,7 +56,10 @@ describe('public tracking by secret code', () => {
     expect(t.ref).toBe(o.ref);
     expect(t.status).toBe('purchased');
     expect(t.statusLabel).toBe('تم شراء منتجاتك');
-    expect(t.items).toEqual([{ name: 'سماعة بلوتوث', qty: 3, cancelled: 0, returned: 0, delivered: 0 }]);
+    // product names stay behind phone verification by default (§4): the public link shows quantities only
+    expect(t.items).toEqual([{ name: null, qty: 3, cancelled: 0, returned: 0, delivered: 0 }]);
+    expect(t.itemNamesShown).toBe(false);
+    expect(JSON.stringify(t)).not.toContain('سماعة بلوتوث');
     expect(t.paymentStatus).toBe('partial');
     expect(t.governorate).toBeNull(); // hidden unless the setting is on
     expect(t.timeline.map((x) => x.statusKey)).toEqual(expect.arrayContaining(['received', 'confirmed', 'purchased']));
@@ -67,6 +70,12 @@ describe('public tracking by secret code', () => {
     expect(json).not.toContain(await phoneOf(o.customerId));
     expect(json).not.toContain('سعاد');
     expect(json).not.toMatch(/cost|profit|commission|supplier|phone|sales|internal|margin/i);
+
+    await setSetting(w.admin, 'tracking.show_item_names', true, 'اختبار');
+    const named = await trackByToken(w.db, tokenOf(o.orderId), { ip: ip() });
+    expect(named.items).toEqual([{ name: 'سماعة بلوتوث', qty: 3, cancelled: 0, returned: 0, delivered: 0 }]);
+    expect(named.itemNamesShown).toBe(true);
+    await setSetting(w.admin, 'tracking.show_item_names', false, 'اختبار');
 
     await setSetting(w.admin, 'tracking.show_governorate', true, 'اختبار');
     expect((await trackByToken(w.db, tokenOf(o.orderId), { ip: ip() })).governorate).toBe('دمشق');
@@ -241,6 +250,9 @@ describe('OTP login and "my orders"', () => {
       expect(mine.orders.map((x) => x.ref)).toEqual([a.ref]);
       expect(mine.orders[0]).toMatchObject({ itemsCount: 1, status: 'confirmed', paymentStatus: 'partial', money: { currency: 'USD', total: '100.00', paid: '30.00', remaining: '70.00', credit: '0.00' } });
       expect(mine.orders[0].trackUrl).toBe(`/track/${tokenOf(a.orderId)}`);
+      // after verification the customer sees the product names withheld from the public link (no prices per line, no costs)
+      expect(mine.orders[0].items).toEqual([{ name: expect.any(String), qty: 1, cancelled: 0, returned: 0, delivered: 0 }]);
+      expect(mine.orders[0].items[0].name).toBeTruthy();
       expect(JSON.stringify(mine)).not.toContain(b.ref);
 
       await endCustomerSession(w.db, s.token);

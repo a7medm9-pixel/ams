@@ -1,3 +1,4 @@
+import './load-env';
 import { getDb } from '../src/server/db';
 import { migrate } from '../src/server/db/migrate';
 

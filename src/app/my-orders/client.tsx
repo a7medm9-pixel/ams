@@ -15,6 +15,7 @@ interface MyOrder {
   eta: { from: string | null; to: string | null; at: string | null };
   deliveredAt: string | null;
   itemsCount: number;
+  items: { name: string | null; qty: number; cancelled: number; returned: number; delivered: number }[];
   paymentStatus: string;
   paymentLabel: string;
   money: { currency: string; total: string; paid: string; remaining: string; credit: string } | null;
@@ -252,9 +253,28 @@ function OrdersList({ cfg, data, onLogout }: { cfg: PublicCfg; data: Mine; onLog
             <dl className="kv" style={{ margin: '.7rem 0 0' }}>
               <dt>تاريخ الطلب</dt><dd>{fmtDate(o.createdAt)}</dd>
               <dt>الوصول</dt><dd>{etaOf(o)}</dd>
-              <dt>المنتجات</dt><dd>{fmtNum(o.itemsCount)}</dd>
               {o.paymentLabel && o.status !== 'cancelled' && (<><dt>الدفع</dt><dd>{o.paymentLabel}</dd></>)}
             </dl>
+            {o.items.length > 0 && (
+              <div style={{ marginTop: '.6rem' }} aria-label="المنتجات">
+                {o.items.map((i, n) => {
+                  const active = i.qty - i.cancelled;
+                  return (
+                    <div className="part-row" key={n}>
+                      <div>
+                        <div style={{ fontWeight: 600 }}>{i.name ?? `منتج ${n + 1}`}</div>
+                        <div className="faint" style={{ fontSize: '.8rem' }}>
+                          الكمية: <span className="num">{fmtNum(active)}</span>
+                          {i.cancelled > 0 && <> · ملغى <span className="num">{fmtNum(i.cancelled)}</span></>}
+                          {i.returned > 0 && <> · مُرتجع <span className="num">{fmtNum(i.returned)}</span></>}
+                        </div>
+                      </div>
+                      {i.delivered > 0 && <span className="track-status done" style={{ fontSize: '.8rem', padding: '.2rem .6rem' }}>سُلّم {fmtNum(i.delivered)} من {fmtNum(active)}</span>}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
             {o.money && o.status !== 'cancelled' && (
               <div className="money-grid" aria-label="ملخص المبالغ">
                 <div><span>الإجمالي</span><b className="num">{fmtNum(o.money.total, 2)} {o.money.currency}</b></div>

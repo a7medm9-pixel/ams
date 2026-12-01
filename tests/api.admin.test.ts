@@ -296,6 +296,8 @@ describe('system status for administrators (backups, worker, queue)', () => {
       expect(s.backup).toMatchObject({ configured: false, last: null });
       expect(s.warnings.some((x: string) => x.includes('BACKUP_ENCRYPTION_KEY'))).toBe(true);
       expect(s.whatsapp.mode).toBe('manual_links');
+      // no official WhatsApp number → the portal shows no contact button, and the admin is told so
+      expect(s.warnings.some((x: string) => x.includes('رقم واتساب الرسمي غير مضبوط'))).toBe(true);
       expect(typeof s.version).toBe('string');
       expect(JSON.stringify(s)).not.toMatch(/passphrase|secret|password/i);
 
