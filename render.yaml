@@ -1,0 +1,38 @@
+# Hosted TRIAL of AS GROUP AMS on Render (https://render.com) — invented demo data, for testing before a real deployment.
+# One click: https://render.com/deploy?repo=<this repository's GitHub URL>
+#   • asks once for DEMO_PASSWORD: the password of every demo account (admin, sales1, accountant1, courier1 …);
+#     at least 10 characters with letters AND digits.
+#   • free plans: the site sleeps after ~15 minutes without visitors (the first visit then takes about a minute),
+#     uploaded files are lost on restart, and Render deletes a free database after its trial period.
+# Not for real data: production uses docker-compose.yml (docs/DEPLOYMENT.md).
+databases:
+  - name: ams-demo-db
+    plan: free
+    region: frankfurt
+    databaseName: ams
+    user: ams
+
+services:
+  - type: web
+    name: ams-demo
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: sh scripts/render-start.sh
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: ams-demo-db
+          property: connectionString
+      - key: APP_SECRET
+        generateValue: true
+      - key: DEMO_PASSWORD
+        sync: false
+      - key: TRUST_PROXY
+        value: "1"
+      - key: WORKER_INTERVAL_SEC
+        value: "60"
