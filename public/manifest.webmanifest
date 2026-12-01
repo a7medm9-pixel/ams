@@ -1,0 +1,23 @@
+{
+  "id": "/",
+  "name": "AS GROUP",
+  "short_name": "AS GROUP",
+  "description": "AS GROUP — طلباتك أقرب إليك",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#10243B",
+  "theme_color": "#10243B",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "تتبّع طلب", "short_name": "تتبّع", "url": "/track" },
+    { "name": "طلباتي", "short_name": "طلباتي", "url": "/my-orders" },
+    { "name": "دخول الموظفين", "short_name": "الموظفون", "url": "/login" }
+  ]
+}

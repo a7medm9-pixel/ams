@@ -1,0 +1,61 @@
+{
+  "name": "as-group-ams",
+  "version": "1.0.0",
+  "description": "AS GROUP Management System (AMS)",
+  "main": "index.js",
+  "scripts": {
+    "test": "vitest run",
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test:watch": "vitest",
+    "test:pg": "TEST_DATABASE_URL=${TEST_DATABASE_URL:?set TEST_DATABASE_URL=postgres://user@host:5432/postgres} vitest run",
+    "db:migrate": "tsx scripts/migrate.ts",
+    "db:seed": "tsx scripts/seed-base.ts",
+    "db:seed:demo": "tsx scripts/seed-demo.ts",
+    "admin:create": "tsx scripts/create-admin.ts",
+    "worker": "tsx scripts/worker.ts",
+    "db:backup": "tsx scripts/backup.ts",
+    "db:restore": "tsx scripts/restore.ts",
+    "openapi": "tsx scripts/gen-openapi.ts",
+    "check": "npm run typecheck && npm run lint && npm test && npm run build",
+    "docs": "tsx scripts/gen-openapi.ts && tsx scripts/gen-docs.ts"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6.1",
+    "bidi-js": "1.1.0",
+    "bwip-js": "^4.11.4",
+    "decimal.js": "^10.6.0",
+    "exceljs": "^4.4.0",
+    "libphonenumber-js": "^1.13.17",
+    "next": "^16.4.6",
+    "pdfkit": "^0.21.0",
+    "pg": "^8.23.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tsx": "^4.23.15",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@expo-google-fonts/cairo": "^0.4.2",
+    "@types/node": "^22.20.7",
+    "@types/pdfkit": "^0.17.7",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@zxing/library": "^0.23.0",
+    "eslint": "^9.39.5",
+    "eslint-config-next": "^16.4.6",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  },
+  "private": "true",
+  "engines": {
+    "node": ">=20.9.0"
+  }
+}

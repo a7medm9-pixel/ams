@@ -1,0 +1,225 @@
+'use client';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { useEffect, useMemo, useState } from 'react';
+import { ApiError, api, errMessage, fieldErrors, newKey } from '@/ui/api';
+import { CustomerPicker, type CustomerLite } from '@/ui/customer-picker';
+import { Checkbox, Field, NumberInput, Select, TextInput, Textarea } from '@/ui/forms';
+import { fmtMoney, normalizeNumberInput } from '@/ui/format';
+import { Icon } from '@/ui/icons';
+import { Alert, Card, PageHead, Spinner } from '@/ui/kit';
+import { COUNTRY, SERVICE_TYPE, SHIPPING_METHOD_LONG, SOURCE, flag, label, optionsOf } from '@/ui/labels';
+import { useSession } from '@/ui/session';
+import { useToast } from '@/ui/toast';
+import { Money } from '@/ui/kit';
+
+interface Row { key: number; name: string; url: string; qty: string; price: string }
+const blank = (key: number): Row => ({ key, name: '', url: '', qty: '1', price: '' });
+
+export function OrderNewView() {
+  const s = useSession();
+  const router = useRouter();
+  const toast = useToast();
+  const params = useSearchParams();
+  const [customer, setCustomer] = useState<CustomerLite | null>(null);
+  const [isNew, setIsNew] = useState(false);
+  const [nc, setNc] = useState({ fullName: '', phone: '' });
+  const [f, setF] = useState({
+    serviceType: 'retail', source: s.list('orders.sources', ['whatsapp'])[0] ?? 'whatsapp', purchaseCountry: s.list('orders.purchase_countries', ['AE'])[0] ?? 'AE',
+    shippingMethod: 'fast', currency: 'USD', governorate: '', address: '', depositRequired: '', internalNotes: '', customerNotes: '',
+  });
+  const [rows, setRows] = useState<Row[]>([blank(1), blank(2)]);
+  const [pending, setPending] = useState<null | 'draft' | 'submit'>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [fe, setFe] = useState<Record<string, string>>({});
+  const [idem] = useState(() => newKey('order'));
+  const [dup, setDup] = useState<{ id: string } | null>(null);
+  const set = (patch: Partial<typeof f>) => setF((x) => ({ ...x, ...patch }));
+  const cur = f.currency;
+  const total = useMemo(() => rows.reduce((a, r) => a + (Number(normalizeNumberInput(r.price)) || 0) * (parseInt(r.qty) || 0), 0), [rows]);
+  const filled = rows.filter((r) => r.name.trim());
+  const suggested = Math.round(total * 0.3333 * 100) / 100;
+
+  async function save(mode: 'draft' | 'submit') {
+    setError(null);
+    setFe({});
+    const miss: Record<string, string> = {};
+    if (!isNew && !customer) miss.customer = 'اختر العميل أو أضف عميلاً جديداً';
+    if (isNew && !nc.fullName.trim()) miss.fullName = 'اسم العميل مطلوب';
+    if (isNew && !nc.phone.trim()) miss.phone = 'رقم الهاتف مطلوب';
+    if (!filled.length) miss.items = 'أضف بنداً واحداً على الأقل';
+    filled.forEach((r, i) => {
+      if (!(parseInt(r.qty) > 0)) miss[`qty${i}`] = 'الكمية غير صالحة';
+      if (r.price === '' || !(Number(normalizeNumberInput(r.price)) >= 0)) miss[`price${i}`] = 'السعر مطلوب';
+    });
+    if (Object.keys(miss).length) {
+      setFe(miss);
+      setError('راجع الحقول المظلّلة');
+      return;
+    }
+    setPending(mode);
+    try {
+      const body: Record<string, unknown> = {
+        ...(isNew ? { newCustomer: { fullName: nc.fullName.trim(), phone: nc.phone.trim() } } : { customerId: customer!.id }),
+        serviceType: f.serviceType, source: f.source, purchaseCountry: f.purchaseCountry, shippingMethod: f.shippingMethod, currency: f.currency,
+        governorate: f.governorate || undefined, address: f.address || undefined, depositRequired: f.depositRequired ? normalizeNumberInput(f.depositRequired) : undefined,
+        internalNotes: f.internalNotes || undefined, customerNotes: f.customerNotes || undefined,
+        items: filled.map((r) => ({ name: r.name.trim(), url: r.url.trim() || undefined, qty: parseInt(r.qty), sellUnitPrice: normalizeNumberInput(r.price) })),
+        submit: mode === 'submit',
+      };
+      const r = await api.post<{ id: string; ref: string }>('/orders', body, { idem });
+      toast.ok(mode === 'submit' ? `تم إرسال الطلب ${r.ref}` : `حُفظت المسودة ${r.ref}`);
+      router.push(`/app/orders/${r.id}`);
+    } catch (e) {
+      setError(errMessage(e));
+      if (e instanceof ApiError) {
+        setFe(fieldErrors(e));
+        // a phone that already belongs to a customer: offer to use that customer instead of leaving the user stuck
+        if (e.code === 'DUPLICATE_PHONE' && typeof e.details?.existingId === 'string') setDup({ id: e.details.existingId });
+      }
+      setPending(null);
+    }
+  }
+
+  async function pickExisting(id: string) {
+    try {
+      const r = await api.get<{ customer: { id: string; full_name: string; phone: string | null } }>(`/customers/${id}`);
+      setCustomer({ id: r.customer.id, full_name: r.customer.full_name, phone: r.customer.phone });
+      setIsNew(false);
+      setDup(null);
+      setError(null);
+      setFe({});
+    } catch (e) {
+      setError(errMessage(e));
+    }
+  }
+
+  // /app/orders/new?customerId=… (from the customer's page) pre-selects the customer
+  const preselect = params.get('customerId');
+  useEffect(() => {
+    if (!preselect) return;
+    let live = true;
+    api
+      .get<{ customer: { id: string; full_name: string; phone: string | null } }>(`/customers/${preselect}`)
+      .then((r) => live && setCustomer({ id: r.customer.id, full_name: r.customer.full_name, phone: r.customer.phone }))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [preselect]);
+
+  return (
+    <>
+      <PageHead title="طلب جديد" crumbs={[{ href: '/app/orders', label: 'الطلبات' }, { label: 'طلب جديد' }]} />
+      {error && (
+        <Alert tone="danger">
+          <span>{error}</span>
+          {dup && (
+            <button type="button" className="btn btn-sm" style={{ marginInlineStart: '.75rem' }} onClick={() => pickExisting(dup.id)}>
+              استخدام هذا العميل
+            </button>
+          )}
+        </Alert>
+      )}
+      <div className="grid-2-1" style={{ alignItems: 'start' }}>
+        <div className="stack">
+          <Card title="العميل">
+            <div className="stack">
+              <div className="row-nowrap">
+                <Checkbox checked={isNew} onChange={(v) => { setIsNew(v); setFe({}); }} label="عميل جديد" />
+              </div>
+              {!isNew ? (
+                <Field label="العميل" required error={fe.customer}>
+                  <CustomerPicker value={customer} onChange={setCustomer} invalid={!!fe.customer} />
+                </Field>
+              ) : (
+                <div className="form-grid">
+                  <Field label="الاسم الكامل" required error={fe.fullName}>
+                    <TextInput value={nc.fullName} onChange={(v) => setNc({ ...nc, fullName: v })} invalid={!!fe.fullName} />
+                  </Field>
+                  <Field label="رقم الهاتف" required error={fe.phone} hint="يُحفظ بصيغة دولية موحّدة ويُمنع تكراره">
+                    <TextInput type="tel" ltr value={nc.phone} onChange={(v) => setNc({ ...nc, phone: v })} invalid={!!fe.phone} placeholder="09xx xxx xxx" />
+                  </Field>
+                </div>
+              )}
+            </div>
+          </Card>
+
+          <Card title="بنود الطلب" actions={<button type="button" className="btn btn-sm" onClick={() => setRows((r) => [...r, blank(Math.max(0, ...r.map((x) => x.key)) + 1)])}><Icon name="plus" size={14} /> بند</button>}>
+            {fe.items && <Alert tone="danger">{fe.items}</Alert>}
+            <div className="stack">
+              {rows.map((r, i) => {
+                const idx = filled.indexOf(r);
+                return (
+                  <div key={r.key} className="item-row order-new">
+                    <Field label={i === 0 ? 'المنتج' : undefined} className="grow">
+                      <TextInput value={r.name} onChange={(v) => setRows((x) => x.map((y) => (y.key === r.key ? { ...y, name: v } : y)))} placeholder="اسم المنتج / وصفه" aria-label={`اسم المنتج ${i + 1}`} />
+                    </Field>
+                    <Field label={i === 0 ? 'الكمية' : undefined} error={idx >= 0 ? fe[`qty${idx}`] : undefined}>
+                      <NumberInput value={r.qty} onChange={(v) => setRows((x) => x.map((y) => (y.key === r.key ? { ...y, qty: v } : y)))} aria-label={`الكمية ${i + 1}`} style={{ width: 84 }} inputMode="numeric" />
+                    </Field>
+                    <Field label={i === 0 ? `سعر البيع (${cur})` : undefined} error={idx >= 0 ? fe[`price${idx}`] : undefined}>
+                      <NumberInput value={r.price} onChange={(v) => setRows((x) => x.map((y) => (y.key === r.key ? { ...y, price: v } : y)))} aria-label={`سعر البيع ${i + 1}`} style={{ width: 120 }} />
+                    </Field>
+                    <Field label={i === 0 ? 'رابط المنتج (اختياري)' : undefined} className="grow hide-m">
+                      <TextInput ltr value={r.url} onChange={(v) => setRows((x) => x.map((y) => (y.key === r.key ? { ...y, url: v } : y)))} placeholder="https://…" aria-label={`رابط ${i + 1}`} />
+                    </Field>
+                    <button type="button" className="btn btn-ghost btn-icon" aria-label="حذف البند" disabled={rows.length === 1} onClick={() => setRows((x) => x.filter((y) => y.key !== r.key))}>
+                      <Icon name="trash" size={16} />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="spread" style={{ marginTop: '1rem', paddingTop: '.8rem', borderTop: '1px solid var(--line)' }}>
+              <span className="muted">إجمالي الطلب</span>
+              <strong style={{ fontSize: '1.2rem' }}><Money v={total} cur={cur} /></strong>
+            </div>
+          </Card>
+
+          <Card title="التسليم والملاحظات">
+            <div className="form-grid">
+              <Field label="المحافظة">
+                <Select value={f.governorate} onChange={(v) => set({ governorate: v })} options={s.list('orders.governorates').map((g) => ({ value: g, label: g }))} placeholder="— اختر —" />
+              </Field>
+              <Field label="العنوان">
+                <TextInput value={f.address} onChange={(v) => set({ address: v })} placeholder="الحي / الشارع / أقرب معلم" />
+              </Field>
+              <Field label="ملاحظات للعميل (تظهر له)" className="span-2">
+                <Textarea value={f.customerNotes} onChange={(v) => set({ customerNotes: v })} rows={2} />
+              </Field>
+              <Field label="ملاحظات داخلية (لا يراها العميل)" className="span-2">
+                <Textarea value={f.internalNotes} onChange={(v) => set({ internalNotes: v })} rows={2} />
+              </Field>
+            </div>
+          </Card>
+        </div>
+
+        <div className="stack sticky-col" style={{ position: 'sticky', top: 'calc(var(--topbar-h, 60px) + 1rem)' }}>
+          <Card title="تفاصيل الطلب">
+            <div className="stack">
+              <Field label="نوع الخدمة"><Select value={f.serviceType} onChange={(v) => set({ serviceType: v })} options={optionsOf(SERVICE_TYPE)} /></Field>
+              <Field label="مصدر الطلب"><Select value={f.source} onChange={(v) => set({ source: v })} options={s.list('orders.sources').map((x) => ({ value: x, label: label(SOURCE, x) }))} /></Field>
+              <Field label="بلد الشراء"><Select value={f.purchaseCountry} onChange={(v) => set({ purchaseCountry: v })} options={s.list('orders.purchase_countries').map((c) => ({ value: c, label: `${flag(c)} ${COUNTRY[c] ?? c}` }))} /></Field>
+              <Field label="طريقة الشحن"><Select value={f.shippingMethod} onChange={(v) => set({ shippingMethod: v })} options={optionsOf(SHIPPING_METHOD_LONG)} /></Field>
+              <Field label="عملة الطلب" hint={cur !== 'USD' ? 'يُثبَّت سعر الصرف الحالي عند إرسال الطلب' : undefined}>
+                <Select value={f.currency} onChange={(v) => set({ currency: v })} options={s.list('finance.currencies', ['USD']).map((c) => ({ value: c, label: c }))} />
+              </Field>
+              <Field label={`العربون المطلوب (${cur})`} hint={total > 0 ? <>اقتراح غير ملزم (الثلث): <button type="button" className="link-btn" onClick={() => set({ depositRequired: String(suggested) })}>{fmtMoney(suggested, cur)}</button></> : undefined}>
+                <NumberInput value={f.depositRequired} onChange={(v) => set({ depositRequired: v })} placeholder="0.00" />
+              </Field>
+            </div>
+          </Card>
+          <div className="stack-sm">
+            <button type="button" className="btn btn-primary btn-lg" disabled={!!pending} onClick={() => save('submit')}>
+              {pending === 'submit' ? <Spinner size={16} /> : <Icon name="send" size={16} />} إرسال الطلب
+            </button>
+            <button type="button" className="btn" disabled={!!pending} onClick={() => save('draft')}>
+              {pending === 'draft' && <Spinner size={16} />} حفظ كمسودة
+            </button>
+            <p className="small muted" style={{ margin: 0 }}>الإرسال يثبّت رقم الطلب وسعر الصرف. المسودة يمكن تعديلها لاحقاً دون رقم نهائي.</p>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}

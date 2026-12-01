@@ -1,0 +1,9 @@
+# Caddy 2 in front of the application (automatic HTTPS). Replace the domain.
+# Caddy replaces any X-Forwarded-For sent by the client with the real address, which is what TRUST_PROXY=1 requires.
+ams.example.com {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:3000
+	request_body {
+		max_size 12MB
+	}
+}
