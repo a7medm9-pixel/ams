@@ -4,7 +4,7 @@ import {
 } from '@/server/finance/cashbox';
 import { approveExpense, listExpenses, recordExpense, voidExpense } from '@/server/finance/expenses';
 import { recordPayment, reversePayment } from '@/server/finance/payments';
-import { createSettlement, voidSettlement } from '@/server/finance/settlements';
+import { courierBalances, createSettlement, openCollections, voidSettlement } from '@/server/finance/settlements';
 import { deliverFully, mkOrder, mkSupplier } from './flow-helpers';
 import { world, type World } from './helpers';
 
@@ -47,6 +47,9 @@ describe('the courier’s cash box', () => {
     // the old manual settlement cannot take money that is in a box
     const pid = (await w.db.query<{ id: string }>("SELECT id FROM payments WHERE order_id = $1 AND kind = 'delivery_collection'", [x.orderId])).rows[0].id;
     await expect(createSettlement(w.accountant, { courierId: w.ids.courier, items: [{ paymentId: pid, amount: '60' }] })).rejects.toMatchObject({ code: 'IN_CASH_BOX' });
+    // and the order-by-order settlement screen does not list it at all
+    expect((await openCollections(w.accountant, w.ids.courier)).map((c: any) => c.id)).not.toContain(pid);
+    expect(await courierBalances(w.accountant, w.ids.courier)).toEqual([]);
   });
 
   it('he records a Damascus expense from his box: pending for the accountant, and the cash is out at once', async () => {

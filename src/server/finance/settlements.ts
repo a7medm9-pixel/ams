@@ -41,7 +41,9 @@ export async function courierBalances(ctx: Ctx, courierId?: string): Promise<Cou
                 COALESCE((SELECT SUM(si.amount) FROM settlement_items si JOIN settlements s ON s.id = si.settlement_id WHERE si.payment_id = p.id AND s.status = 'posted'), 0) AS settled_amount
            FROM payments p
           WHERE p.kind = 'delivery_collection' AND p.entry_kind = 'payment' AND p.status IN ('pending','approved') AND p.reversed_at IS NULL
-            AND p.received_by IS NOT NULL AND ($1::uuid IS NULL OR p.received_by = $1))
+            AND p.received_by IS NOT NULL AND ($1::uuid IS NULL OR p.received_by = $1)
+            -- cash that went into a box is handled on the box page (amount hand-overs + daily closing), not order by order
+            AND p.cash_box_id IS NULL)
        SELECT c.received_by AS "courierId", u.full_name AS "courierName", c.currency,
               SUM(c.amount)::text AS collected, SUM(c.settled_amount)::text AS settled, SUM(c.open_amount)::text AS outstanding,
               count(*) FILTER (WHERE c.open_amount > 0)::int AS "collectionsCount", MIN(c.paid_at) FILTER (WHERE c.open_amount > 0) AS "oldestOpenAt"
@@ -62,6 +64,7 @@ export async function openCollections(ctx: Ctx, courierId: string) {
               (p.amount - COALESCE((SELECT SUM(si.amount) FROM settlement_items si JOIN settlements s ON s.id = si.settlement_id WHERE si.payment_id = p.id AND s.status = 'posted'), 0))::text AS open_amount
          FROM payments p JOIN orders o ON o.id = p.order_id JOIN customers c ON c.id = o.customer_id
         WHERE p.kind = 'delivery_collection' AND p.entry_kind = 'payment' AND p.received_by = $1 AND p.status IN ('pending','approved') AND p.reversed_at IS NULL
+          AND p.cash_box_id IS NULL
           AND p.amount > COALESCE((SELECT SUM(si.amount) FROM settlement_items si JOIN settlements s ON s.id = si.settlement_id WHERE si.payment_id = p.id AND s.status = 'posted'), 0)
         ORDER BY p.paid_at`,
       [courierId],
