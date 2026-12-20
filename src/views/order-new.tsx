@@ -12,8 +12,10 @@ import { useSession } from '@/ui/session';
 import { useToast } from '@/ui/toast';
 import { Money } from '@/ui/kit';
 
-interface Row { key: number; name: string; url: string; qty: string; price: string }
-const blank = (key: number): Row => ({ key, name: '', url: '', qty: '1', price: '' });
+interface Row { key: number; name: string; url: string; qty: string; price: string; site: string; siteCur: string }
+const blank = (key: number, siteCur = 'USD'): Row => ({ key, name: '', url: '', qty: '1', price: '', site: '', siteCur });
+/** the currency the supplier's website usually shows for a purchase country */
+const SITE_CUR: Record<string, string> = { AE: 'AED', CN: 'CNY', TR: 'TRY', SA: 'SAR', US: 'USD' };
 
 export function OrderNewView() {
   const s = useSession();
@@ -27,7 +29,10 @@ export function OrderNewView() {
     serviceType: 'retail', source: s.list('orders.sources', ['whatsapp'])[0] ?? 'whatsapp', purchaseCountry: s.list('orders.purchase_countries', ['AE'])[0] ?? 'AE',
     shippingMethod: 'fast', currency: 'USD', governorate: '', address: '', depositRequired: '', internalNotes: '', customerNotes: '',
   });
-  const [rows, setRows] = useState<Row[]>([blank(1), blank(2)]);
+  const currencies = s.list('finance.currencies', ['USD']);
+  const siteCurOf = (country: string) => (currencies.includes(SITE_CUR[country] ?? '') ? SITE_CUR[country] : 'USD');
+  const [rows, setRows] = useState<Row[]>(() => [blank(1, siteCurOf(f.purchaseCountry)), blank(2, siteCurOf(f.purchaseCountry))]);
+  const needSite = f.serviceType !== 'shipping_only';
   const [pending, setPending] = useState<null | 'draft' | 'submit'>(null);
   const [error, setError] = useState<string | null>(null);
   const [fe, setFe] = useState<Record<string, string>>({});
@@ -38,6 +43,9 @@ export function OrderNewView() {
   const total = useMemo(() => rows.reduce((a, r) => a + (Number(normalizeNumberInput(r.price)) || 0) * (parseInt(r.qty) || 0), 0), [rows]);
   const filled = rows.filter((r) => r.name.trim());
   const suggested = Math.round(total * 0.3333 * 100) / 100;
+  // the employee's profit for his commission, shown while every website price is in the order currency (otherwise it appears on the order page)
+  const sameCur = filled.length > 0 && filled.every((r) => r.site !== '' && r.siteCur === cur);
+  const sitePt = sameCur ? filled.reduce((a, r) => a + ((Number(normalizeNumberInput(r.price)) || 0) - (Number(normalizeNumberInput(r.site)) || 0)) * (parseInt(r.qty) || 0), 0) : null;
 
   async function save(mode: 'draft' | 'submit') {
     setError(null);
@@ -50,6 +58,7 @@ export function OrderNewView() {
     filled.forEach((r, i) => {
       if (!(parseInt(r.qty) > 0)) miss[`qty${i}`] = 'الكمية غير صالحة';
       if (r.price === '' || !(Number(normalizeNumberInput(r.price)) >= 0)) miss[`price${i}`] = 'السعر مطلوب';
+      if (needSite && (r.site === '' || !(Number(normalizeNumberInput(r.site)) >= 0))) miss[`site${i}`] = 'سعر الموقع مطلوب';
     });
     if (Object.keys(miss).length) {
       setFe(miss);
@@ -63,7 +72,10 @@ export function OrderNewView() {
         serviceType: f.serviceType, source: f.source, purchaseCountry: f.purchaseCountry, shippingMethod: f.shippingMethod, currency: f.currency,
         governorate: f.governorate || undefined, address: f.address || undefined, depositRequired: f.depositRequired ? normalizeNumberInput(f.depositRequired) : undefined,
         internalNotes: f.internalNotes || undefined, customerNotes: f.customerNotes || undefined,
-        items: filled.map((r) => ({ name: r.name.trim(), url: r.url.trim() || undefined, qty: parseInt(r.qty), sellUnitPrice: normalizeNumberInput(r.price) })),
+        items: filled.map((r) => ({
+          name: r.name.trim(), url: r.url.trim() || undefined, qty: parseInt(r.qty), sellUnitPrice: normalizeNumberInput(r.price),
+          ...(r.site !== '' ? { sitePrice: normalizeNumberInput(r.site), siteCurrency: r.siteCur } : {}),
+        })),
         submit: mode === 'submit',
       };
       const r = await api.post<{ id: string; ref: string }>('/orders', body, { idem });
@@ -144,7 +156,7 @@ export function OrderNewView() {
             </div>
           </Card>
 
-          <Card title="بنود الطلب" actions={<button type="button" className="btn btn-sm" onClick={() => setRows((r) => [...r, blank(Math.max(0, ...r.map((x) => x.key)) + 1)])}><Icon name="plus" size={14} /> بند</button>}>
+          <Card title="بنود الطلب" actions={<button type="button" className="btn btn-sm" onClick={() => setRows((r) => [...r, blank(Math.max(0, ...r.map((x) => x.key)) + 1, siteCurOf(f.purchaseCountry))])}><Icon name="plus" size={14} /> بند</button>}>
             {fe.items && <Alert tone="danger">{fe.items}</Alert>}
             <div className="stack">
               {rows.map((r, i) => {
@@ -160,8 +172,14 @@ export function OrderNewView() {
                     <Field label={i === 0 ? `سعر البيع (${cur})` : undefined} error={idx >= 0 ? fe[`price${idx}`] : undefined}>
                       <NumberInput value={r.price} onChange={(v) => setRows((x) => x.map((y) => (y.key === r.key ? { ...y, price: v } : y)))} aria-label={`سعر البيع ${i + 1}`} style={{ width: 120 }} />
                     </Field>
-                    <Field label={i === 0 ? 'رابط المنتج (اختياري)' : undefined} className="grow hide-m">
-                      <TextInput ltr value={r.url} onChange={(v) => setRows((x) => x.map((y) => (y.key === r.key ? { ...y, url: v } : y)))} placeholder="https://…" aria-label={`رابط ${i + 1}`} />
+                    <Field label={i === 0 ? 'سعر الشراء من الموقع' : undefined} error={idx >= 0 ? fe[`site${idx}`] : undefined}>
+                      <div className="input-group">
+                        <NumberInput value={r.site} onChange={(v) => setRows((x) => x.map((y) => (y.key === r.key ? { ...y, site: v } : y)))} aria-label={`سعر الموقع ${i + 1}`} placeholder={needSite ? '0.00' : 'اختياري'} />
+                        <Select value={r.siteCur} onChange={(v) => setRows((x) => x.map((y) => (y.key === r.key ? { ...y, siteCur: v } : y)))} options={currencies.map((c) => ({ value: c, label: c }))} aria-label={`عملة سعر الموقع ${i + 1}`} style={{ width: 80 }} />
+                      </div>
+                    </Field>
+                    <Field className="grow hide-m">
+                      <TextInput ltr value={r.url} onChange={(v) => setRows((x) => x.map((y) => (y.key === r.key ? { ...y, url: v } : y)))} placeholder="رابط المنتج (اختياري) https://…" aria-label={`رابط ${i + 1}`} />
                     </Field>
                     <button type="button" className="btn btn-ghost btn-icon" aria-label="حذف البند" disabled={rows.length === 1} onClick={() => setRows((x) => x.filter((y) => y.key !== r.key))}>
                       <Icon name="trash" size={16} />
@@ -174,6 +192,12 @@ export function OrderNewView() {
               <span className="muted">إجمالي الطلب</span>
               <strong style={{ fontSize: '1.2rem' }}><Money v={total} cur={cur} /></strong>
             </div>
+            {needSite && (
+              <div className="spread" style={{ marginTop: '.4rem' }}>
+                <span className="muted small">ربحك من الطلب (تُحسب عمولتك منه)</span>
+                <span>{sitePt !== null ? <Money v={sitePt} cur={cur} strong /> : <span className="faint small">{filled.length && filled.every((r) => r.site !== '') ? 'يظهر في صفحة الطلب بعد الحفظ' : 'يظهر بعد إدخال أسعار الموقع'}</span>}</span>
+              </div>
+            )}
           </Card>
 
           <Card title="التسليم والملاحظات">
@@ -199,7 +223,7 @@ export function OrderNewView() {
             <div className="stack">
               <Field label="نوع الخدمة"><Select value={f.serviceType} onChange={(v) => set({ serviceType: v })} options={optionsOf(SERVICE_TYPE)} /></Field>
               <Field label="مصدر الطلب"><Select value={f.source} onChange={(v) => set({ source: v })} options={s.list('orders.sources').map((x) => ({ value: x, label: label(SOURCE, x) }))} /></Field>
-              <Field label="بلد الشراء"><Select value={f.purchaseCountry} onChange={(v) => set({ purchaseCountry: v })} options={s.list('orders.purchase_countries').map((c) => ({ value: c, label: `${flag(c)} ${COUNTRY[c] ?? c}` }))} /></Field>
+              <Field label="بلد الشراء"><Select value={f.purchaseCountry} onChange={(v) => { set({ purchaseCountry: v }); setRows((x) => x.map((y) => (y.site === '' ? { ...y, siteCur: siteCurOf(v) } : y))); }} options={s.list('orders.purchase_countries').map((c) => ({ value: c, label: `${flag(c)} ${COUNTRY[c] ?? c}` }))} /></Field>
               <Field label="طريقة الشحن"><Select value={f.shippingMethod} onChange={(v) => set({ shippingMethod: v })} options={optionsOf(SHIPPING_METHOD_LONG)} /></Field>
               <Field label="عملة الطلب" hint={cur !== 'USD' ? 'يُثبَّت سعر الصرف الحالي عند إرسال الطلب' : undefined}>
                 <Select value={f.currency} onChange={(v) => set({ currency: v })} options={s.list('finance.currencies', ['USD']).map((c) => ({ value: c, label: c }))} />

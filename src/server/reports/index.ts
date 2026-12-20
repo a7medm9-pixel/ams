@@ -146,7 +146,7 @@ export async function dashboard(ctx: Ctx, input: ReportInput = {}) {
     const prov = pnl.provisional;
     kpis.push(
       { key: 'sales', label: 'المبيعات المعترف بها', value: pnl.recognizedSalesUsd, unit: 'usd', basis: pnl.basis.sales, provisional: prov },
-      { key: 'gross_profit', label: 'Gross Profit', value: pnl.grossProfitUsd, unit: 'usd', basis: 'المبيعات − تكلفة الشراء للكميات المسلّمة (أساس العمولة)', provisional: prov, note: pnl.grossProfitUsd === null ? 'تكلفة الشراء غير معروفة لبعض الطلبات' : undefined },
+      { key: 'gross_profit', label: 'Gross Profit', value: pnl.grossProfitUsd, unit: 'usd', basis: 'المبيعات − تكلفة الشراء الفعلية للكميات المسلّمة', provisional: prov, note: pnl.grossProfitUsd === null ? 'تكلفة الشراء غير معروفة لبعض الطلبات' : undefined },
       { key: 'profit_after_direct', label: 'الربح بعد التكاليف المباشرة', value: pnl.profitAfterDirectUsd, unit: 'usd', basis: 'بعد مصاريف الطلبات والشحنات المعتمدة (تاريخ المصروف)', provisional: prov },
       { key: 'commissions', label: 'العمولات', value: pnl.commissionsUsd, unit: 'usd', basis: pnl.basis.commissions, provisional: prov },
       { key: 'net_profit', label: 'صافي الربح بعد المصاريف العامة', value: pnl.netProfitUsd, unit: 'usd', basis: 'بعد العمولات والمصاريف العامة المعتمدة', provisional: prov },

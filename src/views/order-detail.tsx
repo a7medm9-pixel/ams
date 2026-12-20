@@ -207,6 +207,7 @@ export function OrderDetailView({ id }: { id: string }) {
                         <td data-label="المنتج" className="primary">
                           <div style={{ fontWeight: 600 }}>{it.name}</div>
                           {it.url && <a href={it.url} target="_blank" rel="noopener noreferrer nofollow" className="small ltr">{safeHost(it.url)}</a>}
+                          {it.sitePrice != null && <div className="small muted">سعر الموقع <Money v={it.sitePrice} cur={it.siteCurrency ?? 'USD'} dp={2} /></div>}
                           {it.costUsd != null && <div className="small muted">تكلفة الشراء <Money v={it.costUsd} cur="USD" />{it.costIsPlanned ? ' (تقديرية)' : ''}</div>}
                         </td>
                         <td data-label="الكمية" className="end"><span className="num">{fmtNum(active)}</span>{it.qtyCancelled ? <span className="small muted"> ({it.qtyCancelled} ملغاة)</span> : null}</td>
@@ -527,6 +528,15 @@ export function OrderDetailView({ id }: { id: string }) {
                 ['العربون المطلوب', <span key="f"><Money v={o.depositRequired} cur={cur} /> {fin.depositSatisfied ? <Badge tone="green" plain>مكتمل</Badge> : <Badge tone="amber" plain>غير مكتمل</Badge>}</span>],
               ]}
             />
+            {fin.commissionGpUsd != null && o.serviceType !== 'shipping_only' && (
+              <>
+                <hr style={{ margin: '.8rem 0' }} />
+                <KV rows={[['ربح الموظف للعمولة (البيع − سعر الموقع)', <Money key="cg" v={fin.commissionGpUsd} cur="USD" strong />]]} />
+                {Number(fin.itemsWithoutSitePrice) > 0 && (
+                  <p className="small" style={{ color: 'var(--amber-ink)', marginBottom: 0 }}>{fmtNum(fin.itemsWithoutSitePrice)} بند بلا سعر موقع: تُحسب عمولته على تكلفة الشراء الفعلية.</p>
+                )}
+              </>
+            )}
             {profitVisible && (
               <>
                 <hr style={{ margin: '.8rem 0' }} />
@@ -684,15 +694,27 @@ export function OrderDetailView({ id }: { id: string }) {
         open={itemDlg.isOpen}
         title="تعديل البند"
         onClose={itemDlg.close}
-        initial={{ name: itemDlg.value?.name ?? '', qty: String(itemDlg.value?.qty ?? 1), sellUnitPrice: String(Number(itemDlg.value?.sellUnitPrice ?? 0)), url: itemDlg.value?.url ?? '' }}
+        initial={{
+          name: itemDlg.value?.name ?? '', qty: String(itemDlg.value?.qty ?? 1), sellUnitPrice: String(Number(itemDlg.value?.sellUnitPrice ?? 0)), url: itemDlg.value?.url ?? '',
+          sitePrice: itemDlg.value?.sitePrice != null ? String(Number(itemDlg.value.sitePrice)) : '', siteCurrency: itemDlg.value?.siteCurrency ?? 'USD',
+        }}
         fields={[
           { name: 'name', label: 'المنتج', type: 'text', required: true, span: 2 },
           { name: 'qty', label: 'الكمية', type: 'number', required: true },
           { name: 'sellUnitPrice', label: `سعر البيع (${cur})`, type: 'number', required: true },
+          { name: 'sitePrice', label: 'سعر الشراء من الموقع', type: 'money', currencyName: 'siteCurrency', currencies: s.list('finance.currencies', ['USD']), hint: 'تُحسب عمولة الموظف من الفرق بين سعر البيع وهذا السعر' },
           { name: 'url', label: 'رابط المنتج', type: 'text', ltr: true, span: 2 },
         ]}
         onSubmit={async (v) => {
-          await api.patch(`/order-items/${itemDlg.value.id}`, { name: v.name, qty: parseInt(String(v.qty)), sellUnitPrice: normalizeNumberInput(String(v.sellUnitPrice)), url: v.url || null });
+          const it = itemDlg.value;
+          const site = String(v.sitePrice ?? '').trim();
+          const siteChanged = (site === '' ? null : Number(normalizeNumberInput(site))) !== (it.sitePrice != null ? Number(it.sitePrice) : null) || (site !== '' && v.siteCurrency !== (it.siteCurrency ?? 'USD'));
+          const sellChanged = Number(normalizeNumberInput(String(v.sellUnitPrice))) !== Number(it.sellUnitPrice ?? 0);
+          await api.patch(`/order-items/${it.id}`, {
+            name: v.name, qty: parseInt(String(v.qty)), url: v.url || null,
+            ...(sellChanged ? { sellUnitPrice: normalizeNumberInput(String(v.sellUnitPrice)) } : {}),
+            ...(siteChanged ? { sitePrice: site === '' ? null : normalizeNumberInput(site), siteCurrency: v.siteCurrency } : {}),
+          });
           toast.ok('حُفظ البند');
           refreshAll();
         }}
@@ -702,15 +724,20 @@ export function OrderDetailView({ id }: { id: string }) {
         open={addItemDlg.isOpen}
         title="إضافة بند"
         onClose={addItemDlg.close}
-        initial={{ name: '', qty: '1', sellUnitPrice: '', url: '' }}
+        initial={{ name: '', qty: '1', sellUnitPrice: '', url: '', sitePrice: '', siteCurrency: 'USD' }}
         fields={[
           { name: 'name', label: 'المنتج', type: 'text', required: true, span: 2 },
           { name: 'qty', label: 'الكمية', type: 'number', required: true },
           { name: 'sellUnitPrice', label: `سعر البيع (${cur})`, type: 'number', required: true },
+          { name: 'sitePrice', label: 'سعر الشراء من الموقع', type: 'money', currencyName: 'siteCurrency', currencies: s.list('finance.currencies', ['USD']), required: o.serviceType !== 'shipping_only' },
           { name: 'url', label: 'رابط المنتج', type: 'text', ltr: true, span: 2 },
         ]}
         onSubmit={async (v) => {
-          await api.post(`/orders/${id}/items`, { name: v.name, qty: parseInt(String(v.qty)), sellUnitPrice: normalizeNumberInput(String(v.sellUnitPrice)), url: v.url || undefined, expectedVersion: o.version });
+          const site = String(v.sitePrice ?? '').trim();
+          await api.post(`/orders/${id}/items`, {
+            name: v.name, qty: parseInt(String(v.qty)), sellUnitPrice: normalizeNumberInput(String(v.sellUnitPrice)), url: v.url || undefined, expectedVersion: o.version,
+            ...(site ? { sitePrice: normalizeNumberInput(site), siteCurrency: v.siteCurrency } : {}),
+          });
           toast.ok('أُضيف البند');
           refreshAll();
         }}

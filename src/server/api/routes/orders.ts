@@ -88,6 +88,9 @@ const itemFields = {
   buyCurrency: currency.nullable().optional(),
   buyFxRate: money.nullable().optional(),
   supplierOrderRef: str(100).nullable().optional(),
+  /** the purchase price the sales employee sees on the supplier's website (his commission basis) */
+  sitePrice: money.nullable().optional(),
+  siteCurrency: currency.nullable().optional(),
   isCustomerOwned: z.boolean().optional(),
   notes: str(1000).nullable().optional(),
   imageAttachmentId: idNull.optional(),
@@ -197,7 +200,7 @@ export const orderRoutes: AnyRoute[] = [
     input: body({
       id, expectedVersion: version.optional(), name: itemFields.name.optional(), url: itemFields.url, qty: itemFields.qty.optional(),
       sellUnitPrice: money.optional(), buyUnitPrice: itemFields.buyUnitPrice, buyCurrency: itemFields.buyCurrency, buyFxRate: itemFields.buyFxRate,
-      supplierOrderRef: itemFields.supplierOrderRef, notes: itemFields.notes,
+      supplierOrderRef: itemFields.supplierOrderRef, notes: itemFields.notes, sitePrice: itemFields.sitePrice, siteCurrency: itemFields.siteCurrency,
     }),
     handler: async ({ ctx, input }) => { const { id: iid, expectedVersion, ...patch } = input; return updateItem(ctx, iid, patch, expectedVersion); },
   }),

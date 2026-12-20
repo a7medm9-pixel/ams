@@ -21,7 +21,7 @@ export interface MadeOrder {
 /** Draft → submitted → (optional approved deposit) → confirmed. Prices are order-currency USD unless stated. */
 export async function mkOrder(
   w: World,
-  o: { name?: string; items: { name?: string; qty: number; sell: string }[]; deposit?: string; country?: string; method?: 'fast' | 'slow'; serviceType?: 'retail' | 'wholesale' | 'shipping_only'; currency?: string; by?: Ctx },
+  o: { name?: string; items: { name?: string; qty: number; sell: string; site?: string; siteCurrency?: string }[]; deposit?: string; country?: string; method?: 'fast' | 'slow'; serviceType?: 'retail' | 'wholesale' | 'shipping_only'; currency?: string; by?: Ctx },
 ): Promise<MadeOrder> {
   const by = o.by ?? w.sales;
   const created = await createOrder(by, {
@@ -33,7 +33,7 @@ export async function mkOrder(
     depositRequired: o.deposit ?? '0',
     governorate: 'دمشق',
     address: 'المزة - شارع الجلاء',
-    items: o.items.map((i, n) => ({ name: i.name ?? `منتج ${n + 1}`, qty: i.qty, sellUnitPrice: i.sell })),
+    items: o.items.map((i, n) => ({ name: i.name ?? `منتج ${n + 1}`, qty: i.qty, sellUnitPrice: i.sell, sitePrice: i.site ?? null, siteCurrency: i.siteCurrency ?? null })),
     submit: true,
   });
   if (o.deposit && Number(o.deposit) > 0) {
@@ -111,10 +111,10 @@ export { addPackages };
  */
 export async function deliverFully(
   w: World,
-  o: { sell: string; cost: string; qty?: number; by?: Ctx; supplierId: string; costMethod?: 'grouped' | 'individual' | 'mixed'; deposit?: string; /** cash the courier collects on delivery (USD) */ collect?: string },
+  o: { sell: string; cost: string; site?: string; qty?: number; by?: Ctx; supplierId: string; costMethod?: 'grouped' | 'individual' | 'mixed'; deposit?: string; /** cash the courier collects on delivery (USD) */ collect?: string },
 ) {
   const qty = o.qty ?? 1;
-  const made = await mkOrder(w, { items: [{ qty, sell: o.sell }], by: o.by, deposit: o.deposit });
+  const made = await mkOrder(w, { items: [{ qty, sell: o.sell, site: o.site }], by: o.by, deposit: o.deposit });
   await buy(w, o.supplierId, [{ itemId: made.itemIds[0], qty, cost: o.cost }]);
   const pkg = await receive(w, w.wh.ae, [{ itemId: made.itemIds[0], qty }]);
   const shipment = await shipAndReceive(w, { origin: 'AE', packageIds: [pkg.id], originWh: w.wh.ae, costMethod: o.costMethod ?? 'individual' });

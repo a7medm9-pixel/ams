@@ -13,6 +13,7 @@ import { getSetting, loadSettings } from '../settings';
 import { phoneSearchPattern } from '../phone';
 import { refreshOrder } from './status';
 import { dayRange } from '../dates';
+import type { Queryable } from '../db';
 
 const dec = (v: Dec | null | undefined, dp = 2) => (v == null ? null : v.toFixed(dp));
 
@@ -63,6 +64,9 @@ export interface ItemInputDto {
   buyCurrency?: string | null;
   buyFxRate?: string | number | null;
   supplierOrderRef?: string | null;
+  /** purchase price on the supplier's website, entered by the sales employee: the basis of his commission only */
+  sitePrice?: string | number | null;
+  siteCurrency?: string | null;
   isCustomerOwned?: boolean;
   notes?: string | null;
   imageAttachmentId?: string | null;
@@ -96,8 +100,18 @@ function validateItem(i: ItemInputDto, serviceType: string) {
   const p = D(i.sellUnitPrice);
   if (p.isNaN() || p.isNeg()) throw badRequest('INVALID_PRICE', 'سعر البيع غير صالح');
   if (i.buyUnitPrice != null && (D(i.buyUnitPrice).isNaN() || D(i.buyUnitPrice).isNeg())) throw badRequest('INVALID_PRICE', 'سعر الشراء غير صالح');
+  if (i.sitePrice != null && (D(i.sitePrice).isNaN() || D(i.sitePrice).isNeg())) throw badRequest('INVALID_PRICE', 'سعر الموقع غير صالح');
   if (i.isCustomerOwned && serviceType !== 'shipping_only') throw badRequest('CUSTOMER_OWNED_ONLY_SHIPPING', 'بضاعة العميل تُستخدم مع خدمة الشحن فقط');
   if (i.url && !/^https?:\/\//i.test(i.url)) throw badRequest('INVALID_URL', 'رابط المنتج يجب أن يبدأ بـ http أو https');
+}
+
+/** The website price keeps the exchange rate of the day it was entered, like every other money figure. */
+async function resolveSiteFields(ctx: Ctx, i: Pick<ItemInputDto, 'sitePrice' | 'siteCurrency'>, q: Queryable) {
+  if (i.sitePrice == null || i.sitePrice === '') return { unit: null, ccy: null, fx: null };
+  const ccy = i.siteCurrency ?? 'USD';
+  const enabled = (await loadSettings(q)).get<string[]>('finance.currencies');
+  if (!enabled.includes(ccy)) throw badRequest('CURRENCY_DISABLED', `العملة ${ccy} غير مفعّلة`);
+  return { unit: D(i.sitePrice).toString(), ccy, fx: await requireFx(q, ccy, ctx.now()) };
 }
 
 async function resolveBuyFields(ctx: Ctx, i: ItemInputDto) {
@@ -157,12 +171,13 @@ export async function createOrder(ctx: Ctx, input: CreateOrderInput) {
     let pos = 0;
     for (const i of input.items) {
       const b = await resolveBuyFields(c, i);
+      const st = await resolveSiteFields(c, i, tx);
       await assertAttachmentUsable(c, i.imageAttachmentId);
       const ins = await tx.query<{ id: string }>(
         `INSERT INTO order_items(order_id, position, name, url, image_attachment_id, qty, sell_unit_price, buy_unit_price, buy_currency, buy_fx_rate,
-                                 supplier_order_ref, is_customer_owned, notes)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
-        [id, pos++, i.name.trim(), i.url ?? null, i.imageAttachmentId ?? null, i.qty, D(i.sellUnitPrice).toString(), b.unit, b.ccy, b.fx, i.supplierOrderRef ?? null, !!i.isCustomerOwned, i.notes ?? null],
+                                 supplier_order_ref, is_customer_owned, notes, site_unit_price, site_currency, site_fx_rate)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id`,
+        [id, pos++, i.name.trim(), i.url ?? null, i.imageAttachmentId ?? null, i.qty, D(i.sellUnitPrice).toString(), b.unit, b.ccy, b.fx, i.supplierOrderRef ?? null, !!i.isCustomerOwned, i.notes ?? null, st.unit, st.ccy, st.fx],
       );
       await linkAttachment(c, i.imageAttachmentId, 'order_items', ins.rows[0].id);
     }
@@ -315,6 +330,7 @@ export async function getOrder(ctx: Ctx, id: string) {
       buyUnitPrice: costs ? i.buy_unit_price : null, buyCurrency: costs ? i.buy_currency : null, buyFxRate: costs ? i.buy_fx_rate : null, supplierOrderRef: costs ? i.supplier_order_ref : null,
       costUsd: costs ? dec(moneyItems.get(i.id)?.costUsd ?? null) : null,
       costIsPlanned: costs ? moneyItems.get(i.id)?.costIsPlanned ?? false : null,
+      sitePrice: prices ? i.site_unit_price : null, siteCurrency: prices ? i.site_currency : null,
     })),
     adjustments: adjustments.map((x: any) => ({ id: x.id, kind: x.kind, amount: x.amount, reason: x.reason, status: x.status, createdBy: x.created_by, approvedBy: x.approved_by, createdAt: x.created_at })),
     finance: fin
@@ -328,6 +344,9 @@ export async function getOrder(ctx: Ctx, id: string) {
           costUsd: costs ? dec(fin.money.costUsd) : null, costIsPlanned: costs ? fin.money.costIsPlanned : null,
           // gross profit = sell − purchase: it reveals the selling price, so it needs prices too (unless the role is explicitly allowed to see profit)
           grossProfitUsd: (costs && prices) || profitPerm ? dec(fin.money.grossProfitUsd) : null,
+          // the employee's own figure (sell − the website prices he entered): it reveals nothing beyond the prices he may already see
+          commissionGpUsd: prices ? dec(fin.money.commissionGpUsd) : null,
+          itemsWithoutSitePrice: prices ? fin.money.itemsWithoutSitePrice : null,
           netProfitBeforeCommissionUsd: profitPerm ? dec(detail?.profit.netProfitBeforeCommissionUsd) : null,
           profitUnavailableReason: profitPerm ? detail?.profit.unavailableReason ?? null : null,
           marginPct: profitPerm ? dec(detail?.profit.marginPct) : null,
@@ -457,12 +476,15 @@ export async function addItem(ctx: Ctx, orderId: string, item: ItemInputDto, exp
       throw forbidden('إضافة بنود بعد تأكيد الطلب تتطلب صلاحية الاعتماد');
     }
     const b = await resolveBuyFields(c, item);
+    const st = await resolveSiteFields(c, item, tx);
     await assertAttachmentUsable(c, item.imageAttachmentId);
     const pos = (await tx.query<{ p: number }>('SELECT COALESCE(MAX(position), -1) + 1 AS p FROM order_items WHERE order_id = $1', [orderId])).rows[0].p;
     const r = await tx.query<{ id: string }>(
-      `INSERT INTO order_items(order_id, position, name, url, image_attachment_id, qty, sell_unit_price, buy_unit_price, buy_currency, buy_fx_rate, supplier_order_ref, is_customer_owned, notes)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
-      [orderId, pos, item.name.trim(), item.url ?? null, item.imageAttachmentId ?? null, item.qty, D(item.sellUnitPrice).toString(), b.unit, b.ccy, b.fx, item.supplierOrderRef ?? null, !!item.isCustomerOwned, item.notes ?? null],
+      `INSERT INTO order_items(order_id, position, name, url, image_attachment_id, qty, sell_unit_price, buy_unit_price, buy_currency, buy_fx_rate, supplier_order_ref, is_customer_owned, notes,
+                               site_unit_price, site_currency, site_fx_rate)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id`,
+      [orderId, pos, item.name.trim(), item.url ?? null, item.imageAttachmentId ?? null, item.qty, D(item.sellUnitPrice).toString(), b.unit, b.ccy, b.fx, item.supplierOrderRef ?? null, !!item.isCustomerOwned, item.notes ?? null,
+       st.unit, st.ccy, st.fx],
     );
     await linkAttachment(c, item.imageAttachmentId, 'order_items', r.rows[0].id);
     await bump(tx, 'orders', orderId);
@@ -474,7 +496,7 @@ export async function addItem(ctx: Ctx, orderId: string, item: ItemInputDto, exp
 export async function updateItem(
   ctx: Ctx,
   itemId: string,
-  patch: Partial<Pick<ItemInputDto, 'name' | 'url' | 'qty' | 'sellUnitPrice' | 'buyUnitPrice' | 'buyCurrency' | 'buyFxRate' | 'supplierOrderRef' | 'notes'>>,
+  patch: Partial<Pick<ItemInputDto, 'name' | 'url' | 'qty' | 'sellUnitPrice' | 'buyUnitPrice' | 'buyCurrency' | 'buyFxRate' | 'supplierOrderRef' | 'notes' | 'sitePrice' | 'siteCurrency'>>,
   expectedVersion?: number,
 ) {
   assertCan(ctx, 'orders.edit');
@@ -506,6 +528,19 @@ export async function updateItem(
       if (p.isNaN() || p.isNeg()) throw badRequest('INVALID_PRICE', 'سعر البيع غير صالح');
       if (o.confirmed_at && !can(c.actor, 'orders.approve_adjustment')) throw forbidden('تعديل سعر البيع بعد التأكيد يتطلب صلاحية الاعتماد — استخدم طلب خصم/تعديل');
       set('sell_unit_price', p.toString());
+    }
+    if (patch.sitePrice !== undefined || patch.siteCurrency !== undefined) {
+      // it decides the employee's commission: after confirmation only an approver may change it, and the change is audited
+      if (o.confirmed_at && !can(c.actor, 'orders.approve_adjustment')) throw forbidden('تعديل سعر الموقع بعد تأكيد الطلب يتطلب صلاحية الاعتماد');
+      if (patch.sitePrice != null && (D(patch.sitePrice).isNaN() || D(patch.sitePrice).isNeg())) throw badRequest('INVALID_PRICE', 'سعر الموقع غير صالح');
+      const price = patch.sitePrice !== undefined ? patch.sitePrice : it.site_unit_price;
+      const st = await resolveSiteFields(c, { sitePrice: price, siteCurrency: patch.siteCurrency ?? it.site_currency }, tx);
+      set('site_unit_price', st.unit);
+      set('site_currency', st.ccy);
+      set('site_fx_rate', st.fx);
+      if (o.confirmed_at) {
+        await audit(c, { action: 'order.site_price', entityType: 'order_items', entityId: itemId, after: { from: it.site_unit_price, fromCurrency: it.site_currency, to: st.unit, toCurrency: st.ccy } });
+      }
     }
     if (patch.buyUnitPrice !== undefined || patch.buyCurrency !== undefined || patch.buyFxRate !== undefined || patch.supplierOrderRef !== undefined) {
       if (!can(c.actor, 'orders.view_costs')) throw forbidden('لا تملك صلاحية تعديل بيانات الشراء');

@@ -2,7 +2,9 @@ import { D, ZERO, allocate, cumulativeSplit, pct, round, sum, toUsd, type Dec } 
 
 /**
  * Pure financial engine (no I/O). Implements spec §7.
- *  - Gross Profit (the commission basis) = sell price − purchase cost ONLY.
+ *  - Gross Profit = sell price − purchase cost ONLY.
+ *  - The commission basis uses the purchase price the sales employee entered from the supplier's website (when given) instead of
+ *    the actual cost, so his commission does not depend on how well the company bought. Company profit always uses actual cost.
  *  - Unknown costs stay unknown (null) — never zero.
  *  - Shared (grouped) shipment costs are never divided among orders to fabricate a per-order net profit.
  *  - Every expense has ONE owner; nothing is deducted twice.
@@ -23,6 +25,9 @@ export interface ItemInput {
   plannedFx: string | null;
   /** actual purchases for the item (non-cancelled) */
   purchases: { qty: number; unitCost: string; fx: string }[];
+  /** the purchase price the sales employee saw on the website (commission basis); null = not entered */
+  siteUnitPrice?: string | null;
+  siteFx?: string | null;
 }
 export interface AdjustmentInput {
   kind: 'discount' | 'surcharge' | 'shipping_fee' | 'other';
@@ -39,6 +44,9 @@ export interface ItemMoney {
   costIsPlanned: boolean;
   /** USD unit cost (full precision) used for slicing; null = unknown */
   unitCostUsd: Dec | null;
+  /** cost used for the sales commission: the website price × net qty, or the cost above when no website price was entered */
+  commissionCostUsd: Dec | null;
+  hasSitePrice: boolean;
 }
 
 export interface OrderMoney {
@@ -50,6 +58,10 @@ export interface OrderMoney {
   costUsd: Dec | null;
   grossProfitUsd: Dec | null;
   costIsPlanned: boolean;
+  /** sell − website prices (the commission basis); null when a needed cost is unknown */
+  commissionGpUsd: Dec | null;
+  /** items with a net quantity whose website price is missing (their actual cost is used instead) */
+  itemsWithoutSitePrice: number;
 }
 
 /** Computes the money of every item of an order, allocating approved adjustments across items. */
@@ -88,13 +100,18 @@ export function computeOrderMoney(order: { currency: string; fxRate: string }, i
       unitCostUsd = plannedUnitUsd;
       planned = true;
     } // else: partly bought with no planned cost for the rest → unknown (never zero)
+    const costUsd = unitCostUsd === null ? null : round(unitCostUsd.mul(qtyNet), 2);
+    const hasSite = i.siteUnitPrice != null && !!i.siteFx && !i.isCustomerOwned;
+    const commissionCostUsd = i.isCustomerOwned || qtyNet === 0 ? D(0) : hasSite ? round(D(i.siteUnitPrice!).div(D(i.siteFx!)).mul(qtyNet), 2) : costUsd;
     return {
       itemId: i.itemId,
       qtyNet,
       sellNetUsd: grossUsd[idx].plus(adjShares[idx] ?? ZERO),
-      costUsd: unitCostUsd === null ? null : round(unitCostUsd.mul(qtyNet), 2),
+      costUsd,
       costIsPlanned: planned,
       unitCostUsd,
+      commissionCostUsd,
+      hasSitePrice: hasSite,
     };
   });
 
@@ -111,6 +128,8 @@ export function computeOrderMoney(order: { currency: string; fxRate: string }, i
     costUsd,
     grossProfitUsd: costUsd === null ? null : netValueUsd.minus(costUsd),
     costIsPlanned: money.some((m) => m.costIsPlanned),
+    commissionGpUsd: money.every((m) => m.commissionCostUsd !== null) ? netValueUsd.minus(sum(money.map((m) => m.commissionCostUsd!))) : null,
+    itemsWithoutSitePrice: items.filter((i, k) => !i.isCustomerOwned && money[k].qtyNet > 0 && !money[k].hasSitePrice).length,
   };
 }
 
@@ -124,6 +143,8 @@ export interface Slice {
   costUsd: Dec | null;
   gpUsd: Dec | null;
   costIsPlanned: boolean;
+  /** this slice's share of the commission basis (sell − website price) */
+  commissionGpUsd: Dec | null;
 }
 
 /**
@@ -134,6 +155,7 @@ export function sliceItem(orderId: string, item: ItemMoney, parts: { key: string
   if (!parts.length) return [];
   const sells = cumulativeSplit(item.sellNetUsd, parts.map((p) => p.qty), 2);
   const costs = item.costUsd === null ? null : cumulativeSplit(item.costUsd, parts.map((p) => p.qty), 2);
+  const ccosts = item.commissionCostUsd === null ? null : cumulativeSplit(item.commissionCostUsd, parts.map((p) => p.qty), 2);
   return parts.map((p, i) => ({
     orderId,
     itemId: item.itemId,
@@ -143,6 +165,7 @@ export function sliceItem(orderId: string, item: ItemMoney, parts: { key: string
     costUsd: costs ? costs[i] : null,
     gpUsd: costs ? sells[i].minus(costs[i]) : null,
     costIsPlanned: item.costIsPlanned,
+    commissionGpUsd: ccosts ? sells[i].minus(ccosts[i]) : null,
   }));
 }
 

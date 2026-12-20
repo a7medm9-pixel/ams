@@ -11,7 +11,8 @@ import { activeCommissionPolicy, type PolicyRow } from './policy';
 
 /**
  * Team commissions (spec §9).
- *  - Sales commission is charged on the employee's MONTHLY qualified Gross Profit (sell − purchase only), never on net profit.
+ *  - Sales commission is charged on the employee's MONTHLY qualified Gross Profit, never on net profit. The purchase side of that
+ *    profit is the price the employee entered from the supplier's website (falling back to the actual cost when none was entered).
  *  - The tier method (whole vs marginal) and the eligibility rule come from an editable policy. A policy must be approved by
  *    management before a run can be finalised; until then every figure is labelled "estimate".
  *  - Each commission line is attributed to exactly one (order item, shipment) slice, so a shipment shows its share ONCE and
@@ -272,11 +273,11 @@ function baseLinesOf(f: OrderFinance, slices: Slice[]): { itemId: string | null;
   const out: { itemId: string | null; shipmentId: string | null; gp: Dec }[] = [];
   let sum = ZERO;
   for (const s of slices) {
-    if (s.gpUsd === null) continue;
-    out.push({ itemId: s.itemId, shipmentId: s.key === UNASSIGNED ? null : s.key, gp: s.gpUsd });
-    sum = sum.plus(s.gpUsd);
+    if (s.commissionGpUsd === null) continue;
+    out.push({ itemId: s.itemId, shipmentId: s.key === UNASSIGNED ? null : s.key, gp: s.commissionGpUsd });
+    sum = sum.plus(s.commissionGpUsd);
   }
-  const gp = f.money.grossProfitUsd ?? ZERO;
+  const gp = f.money.commissionGpUsd ?? ZERO;
   const residual = gp.minus(sum);
   if (!residual.isZero()) out.push({ itemId: null, shipmentId: null, gp: residual });
   return out;
@@ -364,12 +365,15 @@ export async function computeRunData(
   const groups = new Map<string, { gp: Dec; orders: Set<string>; drafts: RunLine[] }>();
   for (const o of orders) {
     const f = fin.get(o.id)!;
-    if (f.money.grossProfitUsd === null) {
-      warnings.push({ code: 'COST_UNKNOWN', ref: o.ref, message: `الطلب ${o.ref} مؤجَّل: تكلفة الشراء غير مكتملة فلا يُحتسب ربحه. سيُدرج تلقائياً في أول كشف بعد اكتمال التكلفة.` });
+    if (f.money.commissionGpUsd === null) {
+      warnings.push({ code: 'COST_UNKNOWN', ref: o.ref, message: `الطلب ${o.ref} مؤجَّل: لا سعر موقع ولا تكلفة شراء مكتملة لبعض بنوده. سيُدرج تلقائياً في أول كشف بعد إدخال أحدهما.` });
       continue;
     }
+    if (f.money.itemsWithoutSitePrice > 0) {
+      warnings.push({ code: 'SITE_PRICE_MISSING', ref: o.ref, message: `الطلب ${o.ref}: ${f.money.itemsWithoutSitePrice} بند بلا سعر موقع، فاحتُسب ربحه للعمولة على تكلفة الشراء الفعلية.` });
+    }
     const g = groups.get(o.sales_id) ?? { gp: ZERO, orders: new Set<string>(), drafts: [] };
-    g.gp = g.gp.plus(f.money.grossProfitUsd);
+    g.gp = g.gp.plus(f.money.commissionGpUsd);
     g.orders.add(o.id);
     for (const b of baseLinesOf(f, slicesBy.get(o.id) ?? [])) {
       g.drafts.push({ employeeId: o.sales_id, kind: 'sales', orderId: o.id, orderItemId: b.itemId, shipmentId: b.shipmentId, deliveryId: null, baseUsd: b.gp, amountUsd: ZERO, note: null, eventAt: o.event_at });
@@ -455,7 +459,7 @@ export async function computeRunData(
       const m = meta.get(orderId);
       const f = f2.get(orderId);
       const empId = cls[0].employee_id;
-      if (f && f.money.grossProfitUsd === null && !m?.cancelled) {
+      if (f && f.money.commissionGpUsd === null && !m?.cancelled) {
         warnings.push({ code: 'COST_UNKNOWN', ref: m?.ref, message: `تعذّر مراجعة تسوية الطلب ${m?.ref} لأن تكلفته أصبحت غير معروفة.` });
         continue;
       }

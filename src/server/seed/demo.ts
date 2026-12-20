@@ -330,7 +330,9 @@ export async function seedDemo(db: Db, opts: DemoOptions = {}): Promise<DemoResu
       const created = await s.post('/orders', {
         customerId: cust[sc.cust], serviceType: 'retail', source: 'whatsapp', purchaseCountry: sc.cc, shippingMethod: sc.method, currency: 'USD',
         governorate: gov, address: addr, depositRequired: String(depositUsd || ''), internalNotes: sc.note,
-        items: flat.map((i) => ({ name: i.name, qty: i.qty, sellUnitPrice: String(i.sell) })), submit: sc.pre !== 'draft',
+        // the sales employee enters the website price in the site's currency (a little above what purchasing finally pays)
+        items: flat.map((i) => ({ name: i.name, qty: i.qty, sellUnitPrice: String(i.sell), sitePrice: (i.cost * 1.05 * rate[curOf(sc.cc)]).toFixed(2), siteCurrency: curOf(sc.cc) })),
+        submit: sc.pre !== 'draft',
       });
       bump(sc.pre === 'draft' ? 'orders_draft' : 'orders');
       const detail = await s.get(`/orders/${created.id}`);

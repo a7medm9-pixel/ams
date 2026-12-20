@@ -45,8 +45,10 @@ export async function loadOrderFinance(q: Queryable, orderIds: string[]): Promis
     await q.query<{
       id: string; order_id: string; qty: number; qty_cancelled: number; qty_returned: number; sell_unit_price: string; is_customer_owned: boolean;
       buy_unit_price: string | null; buy_currency: string | null; buy_fx_rate: string | null;
+      site_unit_price: string | null; site_currency: string | null; site_fx_rate: string | null;
     }>(
-      `SELECT id, order_id, qty, qty_cancelled, qty_returned, sell_unit_price::text, is_customer_owned, buy_unit_price::text, buy_currency, buy_fx_rate::text
+      `SELECT id, order_id, qty, qty_cancelled, qty_returned, sell_unit_price::text, is_customer_owned, buy_unit_price::text, buy_currency, buy_fx_rate::text,
+              site_unit_price::text, site_currency, site_fx_rate::text
          FROM order_items WHERE order_id = ANY($1::uuid[]) ORDER BY order_id, position, created_at, id`,
       [orderIds],
     )
@@ -93,10 +95,13 @@ export async function loadOrderFinance(q: Queryable, orderIds: string[]): Promis
         qtyReturned: i.qty_returned,
         sellUnitPrice: i.sell_unit_price,
         isCustomerOwned: i.is_customer_owned,
-        plannedUnitCost: i.buy_unit_price,
-        plannedCurrency: i.buy_currency,
-        plannedFx: i.buy_fx_rate,
+        // before anything is bought, the website price is the best estimate of the cost (marked "planned" until the real purchase)
+        plannedUnitCost: i.buy_unit_price ?? i.site_unit_price,
+        plannedCurrency: i.buy_unit_price != null ? i.buy_currency : i.site_currency,
+        plannedFx: i.buy_unit_price != null ? i.buy_fx_rate : i.site_fx_rate,
         purchases: buysByItem.get(i.id) ?? [],
+        siteUnitPrice: i.site_unit_price,
+        siteFx: i.site_fx_rate,
       }));
     const money = computeOrderMoney({ currency: o.currency, fxRate: o.fx_rate }, its, adjs.filter((a) => a.order_id === o.id));
     const p = pays.find((x) => x.order_id === o.id);
