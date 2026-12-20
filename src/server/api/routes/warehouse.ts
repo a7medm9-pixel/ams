@@ -4,6 +4,7 @@ import {
   cancelPackage, confirmLoss, expectedReceipts, findPackage, getPackage, inventoryMovements, listPackages, listWarehouses, markFound, matchPackage, PACKAGE_STATUS_AR,
   receivePackage, saveWarehouse, transitionPackages, updatePackage, warehouseSummary, type PackageStatus,
 } from '../../logistics/packages';
+import { expectedItems, listStock, packCarton, receiveItems, unpackCarton, voidStock } from '../../logistics/receipts';
 import { Binary, route, type AnyRoute } from '../core';
 import { body, country, day, id, idempotencyKey, money, note, pageQuery, qBool, query, reason, shippingMethod, str, version } from '../schema';
 
@@ -128,5 +129,41 @@ export const warehouseRoutes: AnyRoute[] = [
   route({
     method: 'POST', path: '/package-items/:id/mark-found', tag: 'warehouse', summary: 'العثور على كمية كانت مفقودة', auth: 'staff', perm: ['warehouse.move', 'warehouse.manage', 'exceptions.manage'],
     input: body({ id, qty: z.number().int().min(1), note: note.nullable().optional() }), handler: async ({ ctx, input }) => markFound(ctx, input.id, input.qty, input.note),
+  }),
+
+  // ── receive order items, then pack them into cartons ──
+  route({
+    method: 'GET', path: '/receiving/expected', tag: 'warehouse', summary: 'بنود الطلبات المنتظر وصولها (بلا تكاليف ولا بيانات عملاء) — بحث برقم الطلب أو تتبع المورد أو اسم المنتج', auth: 'staff',
+    perm: ['warehouse.receive', 'warehouse.view_all'],
+    input: query({ q: str(100).optional(), warehouseId: id.optional() }), handler: async ({ ctx, input }) => expectedItems(ctx, input),
+  }),
+  route({
+    method: 'POST', path: '/receiving/receive', tag: 'warehouse', summary: 'استلام بنود طلبات في المستودع (قبل تعبئتها في كرتونة)', auth: 'staff', perm: ['warehouse.receive'], success: 201, idempotent: true,
+    input: body({
+      warehouseId: id, items: z.array(z.strictObject({ orderItemId: id, qty: z.number().int().min(1) })).min(1).max(200),
+      supplierTrackingRef: str(120).nullable().optional(), isDamaged: z.boolean().optional(), damageNotes: str(1000).nullable().optional(), notes: note.nullable().optional(),
+      photoAttachmentId: id.nullable().optional(), idempotencyKey: idempotencyKey.nullable().optional(),
+    }),
+    handler: async ({ ctx, input }) => receiveItems(ctx, input),
+  }),
+  route({
+    method: 'GET', path: '/receiving/stock', tag: 'warehouse', summary: 'البضاعة المستلمة بانتظار التعبئة في كرتونة', auth: 'staff', perm: ['warehouse.receive', 'warehouse.move', 'warehouse.view', 'warehouse.view_all'],
+    input: query({ warehouseId: id.optional(), q: str(100).optional(), orderId: id.optional() }), handler: async ({ ctx, input }) => listStock(ctx, input),
+  }),
+  route({
+    method: 'POST', path: '/receiving/pack', tag: 'warehouse', summary: 'تعبئة كرتونة من البضاعة المستلمة (من طلب واحد أو عدة طلبات)', auth: 'staff', perm: ['warehouse.receive', 'warehouse.move'], success: 201, idempotent: true,
+    input: body({
+      warehouseId: id, items: z.array(z.strictObject({ orderItemId: id, qty: z.number().int().min(1) })).min(1).max(500), ...measures,
+      notes: note.nullable().optional(), photoAttachmentId: id.nullable().optional(), idempotencyKey: idempotencyKey.nullable().optional(),
+    }),
+    handler: async ({ ctx, input }) => packCarton(ctx, input),
+  }),
+  route({
+    method: 'POST', path: '/receiving/void', tag: 'warehouse', summary: 'إلغاء استلام كمية سُجّلت بالخطأ (غير المعبّأ فقط؛ تعود «بانتظار الوصول»)', auth: 'staff', perm: ['warehouse.manage'],
+    input: body({ orderItemId: id, warehouseId: id, qty: z.number().int().min(1), reason }), handler: async ({ ctx, input }) => voidStock(ctx, input),
+  }),
+  route({
+    method: 'POST', path: '/packages/:id/unpack', tag: 'warehouse', summary: 'فك كرتونة لم تغادر: تعود محتوياتها إلى «بانتظار التعبئة»', auth: 'staff', perm: ['warehouse.receive', 'warehouse.manage'],
+    input: body({ id, reason }), handler: async ({ ctx, input }) => unpackCarton(ctx, input.id, input.reason),
   }),
 ];

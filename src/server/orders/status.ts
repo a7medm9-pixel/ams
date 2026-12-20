@@ -40,10 +40,24 @@ export async function loadUnits(q: Queryable, orderId: string): Promise<{ items:
       [ids],
     )
   ).rows;
+  // received at a warehouse, not packed into a carton yet
+  const stock = (
+    await q.query<{ order_item_id: string; destination: boolean; n: number }>(
+      `SELECT r.order_item_id, (w.kind = 'destination') AS destination, SUM(r.qty - r.qty_packed - r.qty_voided)::int AS n
+         FROM item_receipts r JOIN warehouses w ON w.id = r.warehouse_id
+        WHERE r.order_item_id = ANY($1::uuid[]) AND r.qty_packed + r.qty_voided < r.qty
+        GROUP BY r.order_item_id, (w.kind = 'destination')`,
+      [ids],
+    )
+  ).rows;
   return {
     ids,
     items: items.map((it) => {
       const pkg: ItemUnits['pkg'] = {};
+      for (const r of stock.filter((x) => x.order_item_id === it.id)) {
+        const k = r.destination ? 'destination_received' : 'origin_received';
+        if (r.n > 0) pkg[k] = (pkg[k] ?? 0) + r.n;
+      }
       let delivered = 0;
       for (const r of pk.filter((x) => x.order_item_id === it.id)) {
         delivered += r.delivered;

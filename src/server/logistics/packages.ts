@@ -7,6 +7,7 @@ import { badRequest, conflict, forbidden, notFound, unprocessable } from '../err
 import { assertAttachmentUsable, linkAttachment } from '../files';
 import { withIdempotency } from '../idempotency';
 import { refreshOrdersOfItems } from '../orders/status';
+import { unpackCartonTx } from './receipts';
 import { getSetting } from '../settings';
 
 export type PackageStatus =
@@ -377,6 +378,8 @@ export async function cancelPackage(ctx: Ctx, id: string, reason: string) {
   if (!reason?.trim()) throw badRequest('REASON_REQUIRED', 'السبب مطلوب');
   return inTx({ ...ctx, reason }, async (tx, c) => {
     const p = await lockRow(tx, 'packages', id);
+    // a carton packed from received items is opened again: its units go back to "waiting to be packed", purchases stay received
+    if (p.packed_from_stock) return unpackCartonTx(tx, c, id, reason);
     if (!['origin_received', 'preparing', 'destination_received'].includes(p.status)) throw conflict('NOT_CANCELLABLE', 'لا يمكن إلغاء طرد بعد مغادرته');
     if ((await tx.query('SELECT 1 FROM shipment_packages WHERE package_id = $1 AND active', [id])).rowCount) throw conflict('IN_SHIPMENT', 'أزل الطرد من الشحنة أولاً');
     if ((await tx.query('SELECT 1 FROM package_items WHERE package_id = $1 AND (qty_delivered > 0 OR qty_returned > 0)', [id])).rowCount) throw conflict('HAS_DELIVERIES', 'سُلِّمت قطع من هذا الطرد');
@@ -513,7 +516,7 @@ export async function listPackages(ctx: Ctx, f: PackageFilters = {}) {
   const rows = (
     await q.query<any>(
       `SELECT p.id, p.code, p.status, p.shipping_method, p.warehouse_id, wh.name AS warehouse_name, p.supplier_tracking_ref, p.weight_kg::text, p.volumetric_kg::text, p.is_damaged, p.needs_matching,
-              p.received_at, p.version, p.label_printed_at,
+              p.received_at, p.version, p.label_printed_at, p.packed_from_stock,
               (SELECT string_agg(DISTINCT o.ref, ', ') FROM package_items pi JOIN order_items oi ON oi.id = pi.order_item_id JOIN orders o ON o.id = oi.order_id WHERE pi.package_id = p.id) AS order_refs,
               (SELECT COALESCE(SUM(pi.qty),0)::int FROM package_items pi WHERE pi.package_id = p.id) AS units,
               (SELECT s.ref FROM shipment_packages sp JOIN shipments s ON s.id = sp.shipment_id WHERE sp.package_id = p.id AND sp.active LIMIT 1) AS shipment_ref,
@@ -635,7 +638,7 @@ export async function warehouseSummary(ctx: Ctx, includeInactive = false) {
       `SELECT wh.id, wh.code, wh.name, wh.country, wh.city, wh.address, wh.kind, wh.is_active,
               COALESCE(h.packages, 0)::int AS packages, COALESCE(h.units, 0)::int AS units, COALESCE(h.needs_matching, 0)::int AS needs_matching,
               COALESCE(h.damaged, 0)::int AS damaged, COALESCE(h.ready, 0)::int AS ready, h.oldest_at,
-              COALESCE(c.with_courier, 0)::int AS with_courier
+              COALESCE(c.with_courier, 0)::int AS with_courier, COALESCE(st.units, 0)::int AS unpacked_units
          FROM warehouses wh
          LEFT JOIN (
            SELECT p.warehouse_id, count(*) AS packages,
@@ -649,6 +652,9 @@ export async function warehouseSummary(ctx: Ctx, includeInactive = false) {
          LEFT JOIN (
            SELECT p.warehouse_id, count(*) AS with_courier FROM packages p WHERE p.warehouse_id IS NOT NULL AND p.status = 'out_for_delivery' GROUP BY p.warehouse_id
          ) c ON c.warehouse_id = wh.id
+         LEFT JOIN (
+           SELECT r.warehouse_id, SUM(r.qty - r.qty_packed - r.qty_voided) AS units FROM item_receipts r WHERE r.qty_packed + r.qty_voided < r.qty GROUP BY r.warehouse_id
+         ) st ON st.warehouse_id = wh.id
          ${w.sql} ORDER BY wh.kind, wh.name`,
       w.params,
     )

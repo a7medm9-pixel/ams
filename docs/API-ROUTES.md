@@ -119,6 +119,12 @@
 | POST | `/api/v1/packages/:id/cancel` | إلغاء طرد لم يغادر (إدخال خاطئ) | staff | `warehouse.manage` |
 | POST | `/api/v1/package-items/:id/confirm-loss` | تأكيد فقدان كمية من بند طرد (يُسجَّل خسارة موثّقة) | staff | `warehouse.manage` `exceptions.manage` |
 | POST | `/api/v1/package-items/:id/mark-found` | العثور على كمية كانت مفقودة | staff | `warehouse.move` `warehouse.manage` `exceptions.manage` |
+| GET | `/api/v1/receiving/expected` | بنود الطلبات المنتظر وصولها (بلا تكاليف ولا بيانات عملاء) — بحث برقم الطلب أو تتبع المورد أو اسم المنتج | staff | `warehouse.receive` `warehouse.view_all` |
+| POST | `/api/v1/receiving/receive` | استلام بنود طلبات في المستودع (قبل تعبئتها في كرتونة) | staff | `warehouse.receive` |
+| GET | `/api/v1/receiving/stock` | البضاعة المستلمة بانتظار التعبئة في كرتونة | staff | `warehouse.receive` `warehouse.move` `warehouse.view` `warehouse.view_all` |
+| POST | `/api/v1/receiving/pack` | تعبئة كرتونة من البضاعة المستلمة (من طلب واحد أو عدة طلبات) | staff | `warehouse.receive` `warehouse.move` |
+| POST | `/api/v1/receiving/void` | إلغاء استلام كمية سُجّلت بالخطأ (غير المعبّأ فقط؛ تعود «بانتظار الوصول») | staff | `warehouse.manage` |
+| POST | `/api/v1/packages/:id/unpack` | فك كرتونة لم تغادر: تعود محتوياتها إلى «بانتظار التعبئة» | staff | `warehouse.receive` `warehouse.manage` |
 
 ### shipments
 

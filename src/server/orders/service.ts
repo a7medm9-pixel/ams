@@ -279,7 +279,11 @@ export async function getOrder(ctx: Ctx, id: string) {
     q.query<any>('SELECT id, full_name, phone, whatsapp_phone, classification, contact_preference FROM customers WHERE id = $1', [o.customer_id]).then((r) => r.rows[0]),
     q.query<any>(
       `SELECT oi.*, COALESCE((SELECT SUM(pi.qty) FROM purchase_items pi JOIN purchases p ON p.id = pi.purchase_id WHERE pi.order_item_id = oi.id AND NOT pi.cancelled AND p.status <> 'cancelled'), 0)::int AS qty_purchased,
-              COALESCE((SELECT SUM(pi.qty - pi.qty_lost) FROM package_items pi WHERE pi.order_item_id = oi.id), 0)::int AS qty_packaged,
+              (COALESCE((SELECT SUM(pi.qty - pi.qty_lost) FROM package_items pi JOIN packages p ON p.id = pi.package_id
+                          WHERE pi.order_item_id = oi.id AND p.status <> 'cancelled' AND NOT p.packed_from_stock), 0)
+               + COALESCE((SELECT SUM(r.qty - r.qty_voided) FROM item_receipts r WHERE r.order_item_id = oi.id), 0)
+               - COALESCE((SELECT SUM(pi.qty_lost) FROM package_items pi JOIN packages p ON p.id = pi.package_id
+                          WHERE pi.order_item_id = oi.id AND p.status <> 'cancelled' AND p.packed_from_stock), 0))::int AS qty_packaged,
               COALESCE((SELECT SUM(pi.qty_delivered) FROM package_items pi WHERE pi.order_item_id = oi.id), 0)::int AS qty_delivered
          FROM order_items oi WHERE oi.order_id = $1 ORDER BY oi.position, oi.created_at`,
       [id],

@@ -6,10 +6,10 @@ import { api, errMessage, newKey } from '@/ui/api';
 import { AttachmentField, AttachmentList, type UploadedFile } from '@/ui/attachments';
 import { FormModal, NumberInput, TextInput, useMutation, type FieldDef } from '@/ui/forms';
 import { fmtDate, fmtDateTime, fmtNum, normalizeNumberInput } from '@/ui/format';
-import { useApi, useDebounced, useDisclosure } from '@/ui/hooks';
+import { useApi, useDebounced, useDisclosure, useUrlParams } from '@/ui/hooks';
 import { Icon } from '@/ui/icons';
-import { Alert, Badge, Card, Empty, ErrorState, KV, Loading, MenuButton, PageHead, Ref, RefList, StatusBadge } from '@/ui/kit';
-import { MOVEMENT_TYPE, PACKAGE_STATUS, PURCHASE_STATUS, SHIPPING_METHOD_LONG, label, optionsOf } from '@/ui/labels';
+import { Alert, Badge, Card, Empty, ErrorState, KV, Loading, MenuButton, PageHead, Ref, RefList, StatusBadge, Tabs } from '@/ui/kit';
+import { MOVEMENT_TYPE, PACKAGE_STATUS, PURCHASE_STATUS, SHIPPING_METHOD, SHIPPING_METHOD_LONG, label, optionsOf } from '@/ui/labels';
 import { Modal, useConfirm } from '@/ui/modal';
 import { CameraScanDialog, openLabels } from '@/ui/scan';
 import { useSession } from '@/ui/session';
@@ -20,7 +20,7 @@ import { DataTable, type Col, type FilterDef } from '@/ui/table';
 interface PackageRow {
   id: string; code: string; status: string; shipping_method: string; warehouse_id: string | null; warehouse_name: string | null; supplier_tracking_ref: string | null;
   weight_kg: string | null; volumetric_kg: string | null; is_damaged: boolean; needs_matching: boolean; received_at: string; version: number; label_printed_at: string | null;
-  order_refs: string | null; units: number; shipment_ref: string | null; shipment_id: string | null;
+  order_refs: string | null; units: number; shipment_ref: string | null; shipment_id: string | null; packed_from_stock: boolean;
 }
 interface Expected {
   purchaseId: string; ref: string; status: string; supplierName: string; supplierTrackingRef: string | null; supplierOrderRef: string | null; expectedArrivalAt: string | null;
@@ -30,8 +30,16 @@ interface Expected {
 /** Statuses a person may move a package to by hand/scan. Delivery states belong to the courier flow; "lost" and "cancelled" have their own guarded actions. */
 const MANUAL_TARGETS = ['origin_received', 'preparing', 'international_transit', 'customs', 'destination_received', 'ready_for_delivery', 'returned'];
 
+type Tab = 'receive' | 'stock' | 'cartons';
+
 export function PackagesView() {
   const s = useSession();
+  const u = useUrlParams();
+  const canReceive = s.can('warehouse.receive');
+  const canStock = s.canAny('warehouse.receive', 'warehouse.move', 'warehouse.view', 'warehouse.view_all');
+  const defaultTab: Tab = canReceive ? 'receive' : 'cartons';
+  const tab = ((u.get('tab') as Tab) || defaultTab) as Tab;
+  const stockCount = useApi<any[]>(canStock ? '/receiving/stock' : null);
   const router = useRouter();
   const toast = useToast();
   const wh = useWarehouseOptions(true);
@@ -40,7 +48,6 @@ export function PackagesView() {
   const [code, setCode] = useState('');
   const [finding, setFinding] = useState(false);
   const detail = useDisclosure<string>();
-  const receive = useDisclosure();
   const transit = useDisclosure<string[]>();
   const labels = useDisclosure<string[]>();
   const camera = useDisclosure();
@@ -77,6 +84,7 @@ export function PackagesView() {
             <button type="button" className="link-btn" onClick={() => detail.open(r.id)}><Ref>{r.code}</Ref></button>
             {r.is_damaged && <span title="تالف" style={{ color: 'var(--red)' }}><Icon name="alert" size={15} /></span>}
             {r.needs_matching && <Badge tone="amber">بحاجة لمطابقة</Badge>}
+            {r.packed_from_stock && <Badge tone="gold" plain>كرتونة</Badge>}
           </span>
           <div className="muted tiny">
             {r.order_refs ? <RefList value={r.order_refs} /> : r.supplier_tracking_ref ? <span className="ltr">{r.supplier_tracking_ref}</span> : null}
@@ -95,17 +103,22 @@ export function PackagesView() {
 
   return (
     <>
-      <PageHead
-        title="الطرود"
-        sub="استلام الطرود وتتبّعها بين المستودعات. كل حركة تُسجَّل مع من حملها."
-        actions={
-          s.can('warehouse.receive') && (
-            <button type="button" className="btn btn-primary" onClick={() => receive.open()}>
-              <Icon name="plus" size={16} /> استلام طرد
-            </button>
-          )
-        }
+      <PageHead title="المستودع" sub="استلم البضاعة بنداً بنداً عند فتح طرود الموردين، ثم عبّئها في كراتين للشحن. كل حركة تُسجَّل مع من قام بها." />
+      <Tabs<Tab>
+        label="أقسام المستودع"
+        value={tab}
+        onChange={(k) => u.set({ tab: k === defaultTab ? '' : k, page: '' })}
+        tabs={[
+          { key: 'receive', label: 'استلام البضاعة', hidden: !canReceive },
+          { key: 'stock', label: 'بانتظار التعبئة', count: stockCount.data?.length ?? null, hidden: !canStock },
+          { key: 'cartons', label: 'الكراتين والطرود' },
+        ]}
       />
+      <div style={{ marginTop: '1rem' }}>
+        {tab === 'receive' && canReceive && <ReceiveTab onReceived={stockCount.reload} />}
+        {tab === 'stock' && canStock && <StockTab onPacked={() => { stockCount.reload(); refresh(); }} onOpenCarton={(id) => detail.open(id)} />}
+      </div>
+      {tab === 'cartons' && (<>
       <Card>
         <form
           className="row-nowrap"
@@ -148,21 +161,13 @@ export function PackagesView() {
               />
             )
           }
-          emptyTitle="لا توجد طرود"
-          emptyHint={s.can('warehouse.receive') ? 'استلم أول طرد من الزر أعلاه.' : undefined}
+          emptyTitle="لا توجد كراتين"
+          emptyHint={s.can('warehouse.receive') ? 'استلم البضاعة ثم عبّئها من «بانتظار التعبئة».' : undefined}
         />
       </div>
+      </>)}
 
       {detail.value && <PackageDialog id={detail.value} onClose={detail.close} onChanged={refresh} />}
-      {receive.isOpen && (
-        <ReceiveDialog
-          onClose={receive.close}
-          onDone={(r) => {
-            refresh();
-            detail.open(r.id);
-          }}
-        />
-      )}
       {transit.value && <TransitionDialog ids={transit.value} onClose={transit.close} onDone={() => { setSel(new Set()); refresh(); }} />}
       {labels.value && <LabelsDialog ids={labels.value} onClose={labels.close} onDone={refresh} />}
       <CameraScanDialog
@@ -248,73 +253,358 @@ const measureFields = (): FieldDef[] => [
 ];
 const num = (v: unknown) => (v === '' || v === undefined || v === null ? null : normalizeNumberInput(String(v)));
 
-function ReceiveDialog({ onClose, onDone }: { onClose: () => void; onDone: (r: { id: string; code: string; needsMatching: boolean }) => void }) {
+// ───────────────────────────── receive items / pack cartons ─────────────────────────────
+interface ExpectedItem {
+  orderItemId: string; name: string; orderId: string; orderRef: string; shippingMethod: string; remaining: number; customerOwned: boolean;
+  purchaseRefs: string | null; supplierNames: string | null; trackingRefs: string | null; supplierOrderRefs: string | null; expectedArrivalAt: string | null;
+}
+interface StockRow {
+  orderItemId: string; name: string; orderId: string; orderRef: string; orderCancelled: boolean; shippingMethod: string; governorate: string | null;
+  warehouseId: string; warehouseName: string; qty: number; isDamaged: boolean; trackingRefs: string | null; receivedAt: string;
+}
+
+/** Origin/transit warehouses this person may work in. */
+function useMyWarehouses() {
+  const s = useSession();
+  const wh = useWarehouseOptions(true);
+  const mine = s.me.scopes.warehouseIds;
+  const all = s.can('warehouse.view_all');
+  return useMemo(() => wh.rows.filter((w) => w.is_active !== false && w.kind !== 'destination' && (all || mine.includes(w.id))), [wh.rows, mine, all]);
+}
+
+function WarehouseSelect({ value, onChange, rows, all }: { value: string; onChange: (v: string) => void; rows: { id: string; name: string }[]; all?: string }) {
+  if (rows.length <= 1 && !all) return null;
+  return (
+    <select className="select" aria-label="المستودع" value={value} onChange={(e) => onChange(e.target.value)} style={{ width: 'auto' }}>
+      {all && <option value="">{all}</option>}
+      {rows.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+    </select>
+  );
+}
+
+const toggleIn = (set: Set<string>, id: string) => {
+  const n = new Set(set);
+  if (n.has(id)) n.delete(id);
+  else n.add(id);
+  return n;
+};
+
+function ReceiveTab({ onReceived }: { onReceived: () => void }) {
+  const toast = useToast();
+  const warehouses = useMyWarehouses();
+  const [warehouseId, setWarehouseId] = useState('');
+  const whId = warehouseId || warehouses[0]?.id || '';
+  const [search, setSearch] = useState('');
+  const dq = useDebounced(search.trim(), 350);
+  const { data, loading, error, reload } = useApi<ExpectedItem[]>(whId ? '/receiving/expected' : null, { q: dq || undefined, warehouseId: whId });
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  const [qty, setQty] = useState<Record<string, string>>({});
+  const [damaged, setDamaged] = useState(false);
+  const [notes, setNotes] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [idem, setIdem] = useState(() => newKey('rcv'));
+  const camera = useDisclosure();
+  const rows = data ?? [];
+  const chosen = rows.filter((r) => sel.has(r.orderItemId));
+  const allSelected = rows.length > 0 && chosen.length === rows.length;
+  const q = (r: ExpectedItem) => qty[r.orderItemId] ?? String(r.remaining);
+  const units = chosen.reduce((a, r) => a + (parseInt(q(r)) || 0), 0);
+
+  async function submit() {
+    for (const r of chosen) {
+      const n = parseInt(q(r));
+      if (!(n >= 1 && n <= r.remaining)) return toast.err(`الكمية غير صالحة للبند «${r.name}» (المنتظر ${r.remaining})`);
+    }
+    setBusy(true);
+    try {
+      const looksLikeTracking = dq && !rows.some((r) => r.orderRef.toUpperCase() === dq.toUpperCase()) && /^[A-Za-z0-9-]{6,}$/.test(dq);
+      await api.post(
+        '/receiving/receive',
+        {
+          warehouseId: whId, items: chosen.map((r) => ({ orderItemId: r.orderItemId, qty: parseInt(q(r)) })),
+          supplierTrackingRef: looksLikeTracking ? dq : null, isDamaged: damaged, damageNotes: damaged ? notes || null : null, notes: !damaged && notes ? notes : null,
+        },
+        { idem },
+      );
+      toast.ok(`تم استلام ${fmtNum(units)} قطعة. تجدها في «بانتظار التعبئة».`);
+      setSel(new Set());
+      setQty({});
+      setDamaged(false);
+      setNotes('');
+      setSearch('');
+      setIdem(newKey('rcv'));
+      reload();
+      onReceived();
+    } catch (e) {
+      toast.err(errMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card
+      title="استلام البضاعة"
+      actions={<WarehouseSelect value={whId} onChange={(v) => { setWarehouseId(v); setSel(new Set()); }} rows={warehouses} />}
+      pad={false}
+    >
+      <div className="stack-sm" style={{ padding: '1rem' }}>
+        <div className="muted small">افتح الطرد الواصل من المورد، ثم امسح رقم تتبعه أو اكتب رقم الطلب أو اسم المنتج، وعلّم البنود التي وجدتها داخله.</div>
+        <div className="row-nowrap" style={{ gap: '.5rem' }}>
+          <div className="grow"><TextInput value={search} onChange={setSearch} placeholder="رقم تتبع المورد أو رقم الطلب أو اسم المنتج" aria-label="بحث في البضاعة المنتظرة" autoComplete="off" /></div>
+          <button type="button" className="btn" onClick={() => camera.open()}><Icon name="scan" size={16} /> مسح</button>
+        </div>
+      </div>
+      {!whId && <div style={{ padding: '0 1rem 1rem' }}><Alert tone="warn">لا يوجد مستودع منشأ مسند إليك.</Alert></div>}
+      {loading && <Loading />}
+      {error && <ErrorState error={error} onRetry={reload} />}
+      {data && rows.length === 0 && <Empty title={dq ? 'لا شيء منتظر يطابق البحث' : 'لا توجد بضاعة منتظرة'} hint="تظهر هنا بنود الطلبات بعد تسجيل شرائها." icon="ok" />}
+      {rows.length > 0 && (
+        <div className="table-wrap">
+          <table className="table stackable">
+            <thead>
+              <tr>
+                <th style={{ width: 36 }}><input type="checkbox" aria-label="تحديد الكل" checked={allSelected} onChange={() => setSel(allSelected ? new Set() : new Set(rows.map((r) => r.orderItemId)))} /></th>
+                <th>البند</th><th>الطلب</th><th className="end">المنتظر</th><th style={{ width: 110 }}>وصل</th><th>المورد / التتبع</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.orderItemId} style={sel.has(r.orderItemId) ? { background: 'var(--gold-soft)' } : undefined}>
+                  <td><input type="checkbox" aria-label={`تحديد ${r.name}`} checked={sel.has(r.orderItemId)} onChange={() => setSel((p) => toggleIn(p, r.orderItemId))} /></td>
+                  <td data-label="البند">
+                    <strong>{r.name}</strong>
+                    <div className="small muted">
+                      {label(SHIPPING_METHOD_LONG, r.shippingMethod)}
+                      {r.customerOwned && <> · <Badge tone="violet" plain>بضاعة العميل</Badge></>}
+                    </div>
+                  </td>
+                  <td data-label="الطلب"><Ref>{r.orderRef}</Ref></td>
+                  <td data-label="المنتظر" className="end num">{fmtNum(r.remaining)}</td>
+                  <td data-label="وصل">
+                    <NumberInput
+                      aria-label={`الكمية الواصلة من ${r.name}`}
+                      value={q(r)}
+                      onChange={(v) => {
+                        setQty((p) => ({ ...p, [r.orderItemId]: v }));
+                        if (!sel.has(r.orderItemId)) setSel((p) => toggleIn(p, r.orderItemId));
+                      }}
+                    />
+                  </td>
+                  <td data-label="المورد" className="small">
+                    {r.supplierNames ?? '—'}
+                    {r.trackingRefs && <div className="ltr muted">{r.trackingRefs}</div>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {chosen.length > 0 && (
+        <div className="stack-sm" style={{ padding: '1rem', borderTop: '1px solid var(--line)' }}>
+          <label className="check"><input type="checkbox" checked={damaged} onChange={(e) => setDamaged(e.target.checked)} /><span>وصل شيء منها تالفاً</span></label>
+          <TextInput value={notes} onChange={setNotes} placeholder={damaged ? 'صف الضرر' : 'ملاحظة (اختياري)'} aria-label="ملاحظات الاستلام" />
+          <div className="row-nowrap">
+            <span className="grow" />
+            <button type="button" className="btn btn-primary" disabled={busy || units < 1} onClick={() => void submit()}>
+              <Icon name="ok" size={16} /> {busy ? 'جارٍ الحفظ…' : `تأكيد استلام ${fmtNum(units)} قطعة`}
+            </button>
+          </div>
+        </div>
+      )}
+      <CameraScanDialog open={camera.isOpen} onClose={camera.close} onCode={(c) => { camera.close(); setSearch(c); }} />
+    </Card>
+  );
+}
+
+function StockTab({ onPacked, onOpenCarton }: { onPacked: () => void; onOpenCarton: (id: string) => void }) {
   const s = useSession();
   const toast = useToast();
-  const { confirm } = useConfirm();
-  const wh = useWarehouseOptions(true);
-  const [idem] = useState(() => newKey('recv'));
-  const mine = s.me.scopes.warehouseIds;
-  const warehouses = wh.rows.filter((w) => w.is_active !== false && (s.can('warehouse.view_all') || mine.includes(w.id)) && w.kind !== 'destination');
-  const fields: FieldDef[] = [
-    { name: 'warehouseId', label: 'مستودع الاستلام', type: 'select', required: true, options: warehouses.map((w) => ({ value: w.id, label: w.name })) },
-    { name: 'shippingMethod', label: 'طريقة الشحن', type: 'select', required: true, options: optionsOf(SHIPPING_METHOD_LONG) },
-    { name: 'supplierTrackingRef', label: 'رقم تتبع المورد (امسحه أو اكتبه)', type: 'text', ltr: true, span: 2, hint: 'عند كتابته تُعرض المشتريات المطابقة له تلقائياً' },
-    { name: 'allowDuplicate', label: 'هذا صندوق آخر بنفس رقم التتبع (السماح بالتكرار)', type: 'checkbox', span: 2 },
-    ...measureFields(),
-    { name: 'isDamaged', label: 'الطرد تالف أو به ضرر ظاهر', type: 'checkbox', span: 2 },
-    { name: 'damageNotes', label: 'وصف الضرر', type: 'textarea', span: 2, when: (v) => !!v.isDamaged },
-    { name: 'notes', label: 'ملاحظات', type: 'textarea', span: 2 },
-  ];
+  const { askReason } = useConfirm();
+  const warehouses = useMyWarehouses();
+  const [warehouseId, setWarehouseId] = useState('');
+  const [search, setSearch] = useState('');
+  const dq = useDebounced(search.trim(), 350);
+  const { data, loading, error, reload } = useApi<StockRow[]>('/receiving/stock', { q: dq || undefined, warehouseId: warehouseId || undefined });
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  const [qty, setQty] = useState<Record<string, string>>({});
+  const packDlg = useDisclosure();
+  const key = (r: StockRow) => `${r.orderItemId}|${r.warehouseId}`;
+  const rows = useMemo(() => [...(data ?? [])].sort((a, b) => a.orderRef.localeCompare(b.orderRef)), [data]);
+  const chosen = rows.filter((r) => sel.has(key(r)));
+  const allSelected = rows.length > 0 && chosen.length === rows.length;
+  const q = (r: StockRow) => qty[key(r)] ?? String(r.qty);
+  const mixedMethod = new Set(chosen.map((r) => r.shippingMethod)).size > 1;
+  const mixedWh = new Set(chosen.map((r) => r.warehouseId)).size > 1;
+  const hasCancelled = chosen.some((r) => r.orderCancelled);
+  const units = chosen.reduce((a, r) => a + (parseInt(q(r)) || 0), 0);
+  const canPack = s.canAny('warehouse.receive', 'warehouse.move');
+  const selectOrder = (orderId: string) => setSel((p) => new Set([...p, ...rows.filter((r) => r.orderId === orderId).map(key)]));
+
+  return (
+    <Card
+      title="بانتظار التعبئة"
+      actions={
+        <div className="row-nowrap" style={{ flexWrap: 'wrap', gap: '.5rem' }}>
+          <WarehouseSelect value={warehouseId} onChange={(v) => { setWarehouseId(v); setSel(new Set()); }} rows={warehouses} all="كل المستودعات" />
+          {canPack && (
+            <button type="button" className="btn btn-primary" disabled={!chosen.length || mixedMethod || mixedWh || hasCancelled || units < 1} onClick={() => packDlg.open()}>
+              <Icon name="box" size={16} /> تعبئة كرتونة{units ? ` (${fmtNum(units)})` : ''}
+            </button>
+          )}
+        </div>
+      }
+      pad={false}
+    >
+      <div className="stack-sm" style={{ padding: '1rem' }}>
+        <div className="muted small">البضاعة التي استلمتها ولم تُعبّأ بعد. اختر ما وضعته في الكرتونة (من طلب واحد أو عدة طلبات) ثم اضغط «تعبئة كرتونة».</div>
+        <TextInput value={search} onChange={setSearch} placeholder="ابحث برقم الطلب أو اسم المنتج" aria-label="بحث في البضاعة المستلمة" autoComplete="off" />
+        {mixedMethod && <Alert tone="warn">اخترت بضاعة «شحن سريع» وأخرى «شحن عادي». عبّئ كل نوع في كرتونة مستقلة.</Alert>}
+        {mixedWh && <Alert tone="warn">اخترت بضاعة من أكثر من مستودع.</Alert>}
+        {hasCancelled && <Alert tone="warn">بعض المحدد يخص طلباً ملغياً، فلا يُعبّأ للشحن.</Alert>}
+      </div>
+      {loading && <Loading />}
+      {error && <ErrorState error={error} onRetry={reload} />}
+      {data && rows.length === 0 && <Empty title="لا توجد بضاعة بانتظار التعبئة" hint="ما تستلمه من «استلام البضاعة» يظهر هنا." icon="ok" />}
+      {rows.length > 0 && (
+        <div className="table-wrap">
+          <table className="table stackable">
+            <thead>
+              <tr>
+                <th style={{ width: 36 }}><input type="checkbox" aria-label="تحديد الكل" checked={allSelected} onChange={() => setSel(allSelected ? new Set() : new Set(rows.map(key)))} /></th>
+                <th>البند</th><th>الطلب</th><th className="end">المتوفر</th><th style={{ width: 110 }}>في الكرتونة</th><th>الشحن</th><th>استُلم</th><th />
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={key(r)} style={sel.has(key(r)) ? { background: 'var(--gold-soft)' } : undefined}>
+                  <td><input type="checkbox" aria-label={`تحديد ${r.name}`} checked={sel.has(key(r))} onChange={() => setSel((p) => toggleIn(p, key(r)))} /></td>
+                  <td data-label="البند">
+                    <strong>{r.name}</strong>
+                    {r.isDamaged && <> <Badge tone="red" plain>تالف</Badge></>}
+                    {r.orderCancelled && <> <Badge tone="red">الطلب ملغي</Badge></>}
+                    {warehouses.length > 1 && <div className="small muted">{r.warehouseName}</div>}
+                  </td>
+                  <td data-label="الطلب">
+                    <button type="button" className="link-btn" title="تحديد كل بنود هذا الطلب" onClick={() => selectOrder(r.orderId)}><Ref>{r.orderRef}</Ref></button>
+                    {r.governorate && <div className="small muted">{r.governorate}</div>}
+                  </td>
+                  <td data-label="المتوفر" className="end num">{fmtNum(r.qty)}</td>
+                  <td data-label="في الكرتونة">
+                    <NumberInput
+                      aria-label={`الكمية في الكرتونة من ${r.name}`}
+                      value={q(r)}
+                      onChange={(v) => {
+                        setQty((p) => ({ ...p, [key(r)]: v }));
+                        if (!sel.has(key(r))) setSel((p) => toggleIn(p, key(r)));
+                      }}
+                    />
+                  </td>
+                  <td data-label="الشحن">{label(SHIPPING_METHOD, r.shippingMethod)}</td>
+                  <td data-label="استُلم" className="num">{fmtDate(r.receivedAt)}</td>
+                  <td>
+                    {s.can('warehouse.manage') && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost"
+                        title="إلغاء استلام سُجّل بالخطأ"
+                        onClick={async () => {
+                          const reason = await askReason({
+                            title: `إلغاء استلام «${r.name}»`, message: `يُلغى استلام ${fmtNum(parseInt(q(r)) || r.qty)} قطعة ويعود البند «بانتظار الوصول». للإدخال الخاطئ فقط.`,
+                            confirmLabel: 'إلغاء الاستلام', danger: true,
+                          });
+                          if (reason === null) return;
+                          try {
+                            await api.post('/receiving/void', { orderItemId: r.orderItemId, warehouseId: r.warehouseId, qty: Math.min(parseInt(q(r)) || r.qty, r.qty), reason });
+                            toast.ok('أُلغي الاستلام');
+                            reload();
+                          } catch (e) {
+                            toast.err(errMessage(e));
+                          }
+                        }}
+                      >
+                        <Icon name="x" size={14} />
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {packDlg.isOpen && (
+        <PackDialog
+          warehouseId={chosen[0]?.warehouseId ?? ''}
+          items={chosen.map((r) => ({ orderItemId: r.orderItemId, name: r.name, orderRef: r.orderRef, qty: parseInt(q(r)) || 0, max: r.qty }))}
+          onClose={packDlg.close}
+          onDone={(id) => {
+            setSel(new Set());
+            setQty({});
+            reload();
+            onPacked();
+            onOpenCarton(id);
+          }}
+        />
+      )}
+    </Card>
+  );
+}
+
+function PackDialog({ warehouseId, items, onClose, onDone }: { warehouseId: string; items: { orderItemId: string; name: string; orderRef: string; qty: number; max: number }[]; onClose: () => void; onDone: (id: string) => void }) {
+  const s = useSession();
+  const toast = useToast();
+  const [idem] = useState(() => newKey('pack'));
+  const orders = new Set(items.map((i) => i.orderRef)).size;
   return (
     <FormModal
       open
       size="wide"
-      title="استلام طرد في المستودع"
-      description="يُولَّد رمز الطرد تلقائياً ويُسجَّل أنك الحامل الحالي له. يمكنك طباعة الملصق بعد الحفظ."
+      title="تعبئة كرتونة"
+      description={`${fmtNum(items.reduce((a, i) => a + i.qty, 0))} قطعة من ${fmtNum(orders)} طلب. أدخل وزن الكرتونة وقياساتها بعد إغلاقها.`}
+      submitLabel="حفظ الكرتونة"
       onClose={onClose}
-      initial={{
-        warehouseId: warehouses.length === 1 ? warehouses[0].id : '', shippingMethod: 'fast', supplierTrackingRef: '', allowDuplicate: false, weightKg: '', lengthCm: '', widthCm: '', heightCm: '',
-        isDamaged: false, damageNotes: '', notes: '', purchaseId: '', qty: {} as Record<string, string>, photo: null as UploadedFile | null,
-      }}
-      fields={fields}
-      validate={(v) => {
-        for (const [k, x] of Object.entries(v.qty as Record<string, string>)) {
-          const n = parseInt(String(x));
-          if (String(x).trim() !== '' && !(n >= 0)) return `كمية غير صالحة (${k.slice(0, 6)}…)`;
-        }
-        return null;
+      initial={{ weightKg: '', lengthCm: '', widthCm: '', heightCm: '', notes: '', photo: null as UploadedFile | null }}
+      fields={[...measureFields(), { name: 'notes', label: 'ملاحظات', type: 'textarea', span: 2 }]}
+      validate={() => {
+        const bad = items.find((i) => !(i.qty >= 1 && i.qty <= i.max));
+        return bad ? `الكمية غير صالحة للبند «${bad.name}» (المتوفر ${bad.max})` : null;
       }}
       onSubmit={async (v) => {
-        const items = Object.entries(v.qty as Record<string, string>)
-          .map(([orderItemId, q]) => ({ orderItemId, qty: parseInt(String(q)) || 0 }))
-          .filter((i) => i.qty > 0);
-        if (v.purchaseId && !items.length) throw new Error('حدّد كمية واصلة لبند واحد على الأقل، أو ألغِ اختيار عملية الشراء.');
-        const r = await api.post<{ id: string; code: string; needsMatching: boolean }>(
-          '/packages/receive',
+        const r = await api.post<{ id: string; code: string }>(
+          '/receiving/pack',
           {
-            warehouseId: v.warehouseId, shippingMethod: v.shippingMethod, supplierTrackingRef: v.supplierTrackingRef || null, allowDuplicate: !!v.allowDuplicate,
-            weightKg: num(v.weightKg), lengthCm: num(v.lengthCm), widthCm: num(v.widthCm), heightCm: num(v.heightCm),
-            isDamaged: !!v.isDamaged, damageNotes: v.isDamaged ? v.damageNotes || null : null, notes: v.notes || null,
-            purchaseId: v.purchaseId || null, items: items.length ? items : undefined, photoAttachmentId: (v.photo as UploadedFile | null)?.id ?? null,
+            warehouseId, items: items.map((i) => ({ orderItemId: i.orderItemId, qty: i.qty })),
+            weightKg: num(v.weightKg), lengthCm: num(v.lengthCm), widthCm: num(v.widthCm), heightCm: num(v.heightCm), notes: v.notes || null,
+            photoAttachmentId: (v.photo as UploadedFile | null)?.id ?? null,
           },
           { idem },
         );
-        toast.ok(r.needsMatching ? `سُجّل الطرد ${r.code} وهو بحاجة لمطابقة` : `سُجّل الطرد ${r.code}`);
-        if (s.can('packages.label') && (await confirm({ title: `طباعة ملصق ${r.code}؟`, message: 'يُفتح ملف PDF بباركود Code 128 ورمز QR جاهز للطباعة.', confirmLabel: 'طباعة الملصق' }))) {
+        toast.ok(`سُجّلت الكرتونة ${r.code}`);
+        if (s.can('packages.label')) {
           try {
             await openLabels([r.id]);
           } catch (e) {
             toast.err(errMessage(e));
           }
         }
-        onDone(r);
+        onDone(r.id);
       }}
     >
       {(v, set) => (
         <div className="stack" style={{ marginTop: '.8rem' }}>
-          <AttachmentField label="صورة الطرد" kind="package_photo" value={v.photo as UploadedFile | null} onChange={(x) => set({ photo: x })} camera hint="تُلتقط بكاميرا الجوال مباشرة — مفيدة لإثبات حالة الطرد عند الوصول" />
-          <ExpectedPicker trackingRef={String(v.supplierTrackingRef ?? '')} warehouseId={String(v.warehouseId ?? '')} purchaseId={String(v.purchaseId ?? '')} qty={v.qty as Record<string, string>} onChange={(p) => set(p)} />
+          <AttachmentField label="صورة الكرتونة" kind="package_photo" value={v.photo as UploadedFile | null} onChange={(x) => set({ photo: x })} camera />
+          <div className="table-wrap">
+            <table className="table">
+              <thead><tr><th>البند</th><th>الطلب</th><th className="end">الكمية</th></tr></thead>
+              <tbody>
+                {items.map((i) => (
+                  <tr key={i.orderItemId}><td>{i.name}</td><td><Ref>{i.orderRef}</Ref></td><td className="end num">{fmtNum(i.qty)}</td></tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
     </FormModal>
@@ -401,7 +691,7 @@ export function PackageDialog({ id, onClose, onChanged }: { id: string; onClose:
 
   return (
     <>
-      <Modal open onClose={onClose} size="xl" title={p ? `الطرد ${p.code}` : 'الطرد'} footer={<button type="button" className="btn" onClick={onClose}>إغلاق</button>}>
+      <Modal open onClose={onClose} size="xl" title={p ? `${p.packed_from_stock ? 'الكرتونة' : 'الطرد'} ${p.code}` : 'الطرد'} footer={<button type="button" className="btn" onClick={onClose}>إغلاق</button>}>
         {loading && <Loading />}
         {error && <ErrorState error={error} onRetry={reload} />}
         {data && p && (
@@ -418,7 +708,19 @@ export function PackageDialog({ id, onClose, onChanged }: { id: string; onClose:
               )}
               {canEdit && p.status !== 'cancelled' && <button type="button" className="btn btn-sm" onClick={() => editDlg.open()}><Icon name="edit" size={14} /> القياسات والملاحظات</button>}
               {p.needs_matching && s.can('warehouse.receive') && <button type="button" className="btn btn-sm btn-primary" onClick={() => matchDlg.open()}><Icon name="link" size={14} /> ربط بطلبات</button>}
-              {s.can('warehouse.manage') && ['origin_received', 'preparing'].includes(p.status) && !data.shipments.some((x) => x.active) && (
+              {p.packed_from_stock && s.canAny('warehouse.receive', 'warehouse.manage') && ['origin_received', 'preparing'].includes(p.status) && !data.shipments.some((x) => x.active) && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-danger"
+                  onClick={async () => {
+                    const reason = await askReason({ title: 'فك الكرتونة', message: 'تعود محتوياتها إلى «بانتظار التعبئة» لتعبئتها من جديد.', confirmLabel: 'فك الكرتونة', danger: true });
+                    if (reason !== null) await m.run(() => api.post(`/packages/${id}/unpack`, { reason }), { ok: 'فُكّت الكرتونة وعادت محتوياتها بانتظار التعبئة', after: () => { changed(); onClose(); } });
+                  }}
+                >
+                  فك الكرتونة
+                </button>
+              )}
+              {!p.packed_from_stock && s.can('warehouse.manage') && ['origin_received', 'preparing'].includes(p.status) && !data.shipments.some((x) => x.active) && (
                 <button
                   type="button"
                   className="btn btn-sm btn-danger"

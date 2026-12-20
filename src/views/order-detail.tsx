@@ -364,7 +364,7 @@ export function OrderDetailView({ id }: { id: string }) {
                         <tbody>
                           {packages.data.rows.map((p: any) => (
                             <tr key={p.id}>
-                              <td data-label="الطرد" className="primary"><Link href={`/app/packages?q=${encodeURIComponent(p.code)}`}><Ref>{p.code}</Ref></Link></td>
+                              <td data-label="الطرد" className="primary"><Link href={`/app/packages?tab=cartons&q=${encodeURIComponent(p.code)}`}><Ref>{p.code}</Ref></Link></td>
                               <td data-label="الحالة"><StatusBadge map={PACKAGE_STATUS} value={p.status} /></td>
                               <td data-label="المستودع">{p.warehouse_name ?? '—'}</td>
                               <td data-label="الشحنة">{p.shipment_id ? <Link href={`/app/shipments/${p.shipment_id}`}><Ref>{p.shipment_ref}</Ref></Link> : <span className="faint">—</span>}</td>

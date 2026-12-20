@@ -369,29 +369,29 @@ export async function seedDemo(db: Db, opts: DemoOptions = {}): Promise<DemoResu
         const lot = lots[li];
         if (lot.def.stage === 'none') continue;
         const late = lot.def.stage === 'late_purchase';
-        const pur = await br.purchasing1.post('/purchases', {
+        const trk = `DEMO-TRK-${String(si + 1).padStart(3, '0')}${li ? '-' + li : ''}`;
+        await br.purchasing1.post('/purchases', {
           supplierId: supFor(sc, si + li), currency: curOf(sc.cc), purchaseDate: iso(Math.max(sc.ago - 1, 0)),
-          supplierTrackingRef: `DEMO-TRK-${String(si + 1).padStart(3, '0')}${li ? '-' + li : ''}`,
+          supplierTrackingRef: trk,
           expectedArrivalAt: (lot.def.stage === 'purchased' || late) ? iso(late ? 3 : -3) : undefined,
           items: lot.def.items.map((it, j) => ({ orderItemId: lot.itemIds[j], qty: it.qty, unitCost: String(it.cost) })),
         }, key('buy'));
         bump('purchases');
         if (lot.def.stage === 'purchased' || late) continue;
-        const pkg = await br.wh_origin.post('/packages/receive', {
-          warehouseId: wh[sc.cc === 'AE' ? 'WH-AE' : 'WH-CN'], purchaseId: pur.id, shippingMethod: sc.method, originCountry: sc.cc,
-          weightKg: String((0.6 + lot.def.items.reduce((a, i) => a + i.qty, 0) * 0.45).toFixed(1)),
-          items: lot.def.items.map((it, j) => ({ orderItemId: lot.itemIds[j], qty: it.qty })),
-        }, key('rcv'));
+        // the warehouse opens the supplier parcel and records the order lines inside it…
+        const whId = wh[sc.cc === 'AE' ? 'WH-AE' : 'WH-CN'];
+        const lines = lot.def.items.map((it, j) => ({ orderItemId: lot.itemIds[j], qty: it.qty }));
+        await br.wh_origin.post('/receiving/receive', { warehouseId: whId, items: lines, supplierTrackingRef: trk }, key('rcv'));
+        // …"received" lots stay waiting to be packed; the others are packed into a carton for their shipment
+        if (lot.def.stage === 'received') continue;
+        const pkg = await br.wh_origin.post('/receiving/pack', {
+          warehouseId: whId, items: lines, weightKg: String((0.6 + lot.def.items.reduce((a, i) => a + i.qty, 0) * 0.45).toFixed(1)),
+        }, key('pack'));
         lot.pkgId = pkg.id;
         lot.pkgCode = pkg.code;
         bump('packages');
       }
     }
-    // a parcel that arrived with no order data → "needs matching" task for the warehouse
-    await soft('طرد بحاجة لمطابقة', async () => {
-      await br.wh_origin.post('/packages/receive', { warehouseId: wh['WH-AE'], supplierTrackingRef: 'DEMO-UNKNOWN-001', weightKg: '1.2', shippingMethod: 'fast', originCountry: 'AE', notes: 'وصل دون بيانات — يحتاج ربطاً بطلب' }, key('rcv'));
-      bump('packages');
-    });
 
     // ── 5. shipments (grouped UAE vs individual China costs) ──
     log('• الشحنات والمصاريف');

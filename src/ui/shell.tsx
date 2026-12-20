@@ -36,7 +36,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
     group: 'العمليات',
     items: [
       { href: '/app/purchases', label: 'المشتريات', icon: 'bag', show: (s) => s.canAny('purchases.view', 'purchases.record'), mobile: true },
-      { href: '/app/packages', label: 'الطرود', icon: 'box', show: (s) => s.canAny('warehouse.view', 'warehouse.view_all', 'warehouse.scan', 'warehouse.receive'), mobile: true },
+      { href: '/app/packages', label: 'المستودع', icon: 'box', show: (s) => s.canAny('warehouse.view', 'warehouse.view_all', 'warehouse.scan', 'warehouse.receive'), mobile: true },
       { href: '/app/shipments', label: 'الشحنات', icon: 'plane', show: (s) => s.canAny('shipments.view', 'shipments.manage'), mobile: true },
       { href: '/app/warehouses', label: 'المستودعات', icon: 'warehouse', show: (s) => s.canAny('warehouse.manage', 'warehouse.view_all', 'warehouse.view', 'shipments.manage') },
       { href: '/app/deliveries', label: 'التوصيل', icon: 'truck', show: (s) => s.canAny('deliveries.view_all', 'deliveries.assign'), mobile: true },

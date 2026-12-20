@@ -76,7 +76,7 @@ function links(t: TaskRow): { key: string; label: string; href: string }[] {
   if (t.order_id) out.push({ key: 'order', label: t.order_ref ?? 'الطلب', href: `/app/orders/${t.order_id}` });
   if (t.shipment_id) out.push({ key: 'shipment', label: t.shipment_ref ?? 'الشحنة', href: `/app/shipments/${t.shipment_id}` });
   if (t.delivery_id) out.push({ key: 'delivery', label: t.delivery_ref ?? 'التوصيلة', href: `/app/deliveries?open=${t.delivery_id}` });
-  if (t.package_id && t.package_code) out.push({ key: 'package', label: t.package_code, href: `/app/packages?q=${encodeURIComponent(t.package_code)}` });
+  if (t.package_id && t.package_code) out.push({ key: 'package', label: t.package_code, href: `/app/packages?tab=cartons&q=${encodeURIComponent(t.package_code)}` });
   if (t.purchase_id && t.purchase_ref) out.push({ key: 'purchase', label: t.purchase_ref, href: `/app/purchases?tab=purchases&q=${encodeURIComponent(t.purchase_ref)}` });
   if (t.customer_id && !t.order_id) out.push({ key: 'customer', label: 'العميل', href: `/app/customers/${t.customer_id}` });
   return out;
