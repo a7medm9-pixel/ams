@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {
-  boxDetail, closeBox, closingPreview, listBoxes, listClosings, recordMovement, saveBox, voidMovement,
+  boxDetail, closeBox, closingPreview, listBoxes, listClosings, recordMovement, saveBox, transferCash, transferTargets, voidMovement,
 } from '../../finance/cashbox';
 import { recordExpense } from '../../finance/expenses';
 import { route, type AnyRoute } from '../core';
@@ -49,6 +49,15 @@ export const cashboxRoutes: AnyRoute[] = [
       recipient: str(160).nullable().optional(), note: note.nullable().optional(), idempotencyKey: idempotencyKey.nullable().optional(),
     }),
     handler: async ({ ctx, input }) => recordMovement(ctx, input.id, input),
+  }),
+  route({
+    method: 'GET', path: '/cashboxes/:id/transfer-targets', tag: 'finance', summary: 'الصناديق التي يمكن التحويل إليها', auth: 'staff', perm: USE,
+    input: query({ id }), handler: async ({ ctx, input }) => transferTargets(ctx, input.id),
+  }),
+  route({
+    method: 'POST', path: '/cashboxes/:id/transfers', tag: 'finance', summary: 'تحويل نقد من هذا الصندوق إلى صندوق آخر (حركتان مرتبطتان، ليست مصروفاً ولا دخلاً)', auth: 'staff', perm: USE, success: 201, idempotent: true,
+    input: body({ id, toBoxId: id, amount: money, currency, note: note.nullable().optional(), idempotencyKey: idempotencyKey.nullable().optional() }),
+    handler: async ({ ctx, input }) => transferCash(ctx, input.id, input),
   }),
   route({
     method: 'POST', path: '/cash-movements/:id/void', tag: 'finance', summary: 'إلغاء حركة صندوق أُدخلت خطأً (قبل التسكير فقط)', auth: 'staff', perm: ['cashbox.manage'],

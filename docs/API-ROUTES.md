@@ -201,6 +201,8 @@
 | POST | `/api/v1/cashboxes/:id/close` | تسكير الصندوق: جرد المبلغ الفعلي، تسجيل الفرق، وتأكيد تحصيلات المندوب | staff | `cashbox.use` `cashbox.manage` |
 | GET | `/api/v1/cashboxes/:id/closings` | سجل تسكيرات الصندوق | staff | `cashbox.use` `cashbox.manage` |
 | POST | `/api/v1/cashboxes/:id/movements` | سحب شخصي / تسليم للإدارة (تدوير رأس المال) / إيداع — ليست مصاريف | staff | `cashbox.use` `cashbox.manage` |
+| GET | `/api/v1/cashboxes/:id/transfer-targets` | الصناديق التي يمكن التحويل إليها | staff | `cashbox.use` `cashbox.manage` |
+| POST | `/api/v1/cashboxes/:id/transfers` | تحويل نقد من هذا الصندوق إلى صندوق آخر (حركتان مرتبطتان، ليست مصروفاً ولا دخلاً) | staff | `cashbox.use` `cashbox.manage` |
 | POST | `/api/v1/cash-movements/:id/void` | إلغاء حركة صندوق أُدخلت خطأً (قبل التسكير فقط) | staff | `cashbox.manage` |
 | POST | `/api/v1/cashboxes/:id/expenses` | مصروف مدفوع نقداً من الصندوق (يسجّله حامل الصندوق ويعتمده المحاسب) | staff | `cashbox.use` `cashbox.manage` |
 

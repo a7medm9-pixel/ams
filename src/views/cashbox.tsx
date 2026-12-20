@@ -24,7 +24,7 @@ interface LedgerRow {
 interface Detail { box: BoxRow; balances: Balance[]; ledger: LedgerRow[] }
 interface Preview {
   expected: Balance[]; since: string | null;
-  activity: Record<'collections' | 'expenses' | 'toOwner' | 'deposits', { currency: string; amount: string }[]>;
+  activity: Record<'collections' | 'expenses' | 'toOwner' | 'deposits' | 'transfersIn' | 'transfersOut', { currency: string; amount: string }[]>;
 }
 interface ClosingRow { id: string; ref: string; closed_at: string; lines: ClosingLine[]; note: string | null; closed_by_name: string | null }
 
@@ -32,6 +32,7 @@ const MOVES = [
   { value: 'capital_transfer', label: 'تسليم للإدارة لشراء بضاعة (تدوير رأس المال)' },
   { value: 'owner_draw', label: 'سحب شخصي (ليس مصروفاً)' },
   { value: 'owner_deposit', label: 'إيداع في الصندوق' },
+  { value: 'transfer', label: 'تحويل إلى صندوق آخر' },
 ];
 
 function Amounts({ rows, empty = '—' }: { rows: { currency: string; amount?: string; balance?: string }[]; empty?: string }) {
@@ -146,7 +147,7 @@ function BoxPanel({ box, manager, onChanged, onEdit }: { box: BoxRow; manager: b
             <div className="row-nowrap" style={{ gap: '.5rem', flexWrap: 'wrap' }}>
               <button type="button" className="btn btn-primary" onClick={() => setDlg('close')}><Icon name="lock" size={16} /> تسكير الصندوق</button>
               <button type="button" className="btn" onClick={() => setDlg('expense')}><Icon name="receipt" size={16} /> مصروف من الصندوق</button>
-              <button type="button" className="btn" onClick={() => setDlg('move')}><Icon name="swap" size={16} /> تسليم / سحب / إيداع</button>
+              <button type="button" className="btn" onClick={() => setDlg('move')}><Icon name="swap" size={16} /> تسليم / سحب / تحويل</button>
             </div>
           )}
         </div>
@@ -307,6 +308,8 @@ function CloseDialog({ box, onClose, onDone }: { box: BoxRow; onClose: () => voi
                 <tr><td>مصاريف من الصندوق</td><td className="end"><Amounts rows={act.expenses} /></td></tr>
                 <tr><td>تسليم للإدارة وسحوبات</td><td className="end"><Amounts rows={act.toOwner} /></td></tr>
                 <tr><td>إيداعات</td><td className="end"><Amounts rows={act.deposits} /></td></tr>
+                {(act.transfersIn?.length ?? 0) > 0 && <tr><td>تحويلات من صناديق أخرى</td><td className="end"><Amounts rows={act.transfersIn} /></td></tr>}
+                {(act.transfersOut?.length ?? 0) > 0 && <tr><td>تحويلات إلى صناديق أخرى</td><td className="end"><Amounts rows={act.transfersOut} /></td></tr>}
               </tbody>
             </table>
           )}
@@ -334,16 +337,19 @@ function MoveDialog({ box, balances, onClose, onDone }: { box: BoxRow; balances:
   const s = useSession();
   const currencies = s.list('finance.currencies', ['USD']);
   const [idem] = useState(() => newKey('mov'));
+  const targets = useApi<{ id: string; name: string; holder_name: string | null }[]>(`/cashboxes/${box.id}/transfer-targets`);
+  const targetOpts = (targets.data ?? []).map((t) => ({ value: t.id, label: t.holder_name ? `${t.name} — ${t.holder_name}` : t.name }));
   return (
     <FormModal
       open
-      title="تسليم / سحب / إيداع"
+      title="تسليم / سحب / إيداع / تحويل"
       description="هذه الحركات تُنقص الصندوق أو تزيده، لكنها ليست مصاريف ولا تؤثر على الربح."
-      initial={{ kind: 'capital_transfer', amount: '', currency: currencies[0] ?? 'USD', recipient: '', note: '' }}
+      initial={{ kind: 'capital_transfer', amount: '', currency: currencies[0] ?? 'USD', recipient: '', note: '', toBoxId: '' }}
       fields={[
-        { name: 'kind', label: 'النوع', type: 'select', required: true, options: MOVES, span: 2 },
+        { name: 'kind', label: 'النوع', type: 'select', required: true, options: MOVES.filter((o) => o.value !== 'transfer' || targetOpts.length > 0), span: 2 },
+        { name: 'toBoxId', label: 'إلى صندوق', type: 'select', required: true, options: targetOpts, span: 2, when: (v) => v.kind === 'transfer', hint: 'ينقص من هذا الصندوق ويزيد في الصندوق الآخر بنفس اللحظة' },
         { name: 'amount', label: 'المبلغ', type: 'money', required: true, currencies },
-        { name: 'recipient', label: 'المستلم / من أين', placeholder: 'مثلاً: أحمد', maxLength: 160 },
+        { name: 'recipient', label: 'المستلم / من أين', placeholder: 'مثلاً: أحمد', maxLength: 160, when: (v) => v.kind !== 'transfer' },
         { name: 'note', label: 'ملاحظة', type: 'textarea', rows: 2, maxLength: 1000 },
       ]}
       validate={(v) => {
@@ -356,7 +362,9 @@ function MoveDialog({ box, balances, onClose, onDone }: { box: BoxRow; balances:
       submitLabel="تسجيل"
       onClose={onClose}
       onSubmit={async (v) => {
-        await api.post(`/cashboxes/${box.id}/movements`, { kind: v.kind, amount: normalizeNumberInput(String(v.amount)), currency: v.currency, recipient: v.recipient || null, note: v.note || null }, { idem });
+        const amount = normalizeNumberInput(String(v.amount));
+        if (v.kind === 'transfer') await api.post(`/cashboxes/${box.id}/transfers`, { toBoxId: v.toBoxId, amount, currency: v.currency, note: v.note || null }, { idem });
+        else await api.post(`/cashboxes/${box.id}/movements`, { kind: v.kind, amount, currency: v.currency, recipient: v.recipient || null, note: v.note || null }, { idem });
         onDone();
       }}
     />

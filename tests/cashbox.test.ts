@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
-  boxBalances, boxDetail, closeBox, closingPreview, listBoxes, listClosings, recordMovement, saveBox, voidMovement,
+  boxBalances, boxDetail, closeBox, closingPreview, listBoxes, listClosings, recordMovement, saveBox, transferCash, transferTargets, voidMovement,
 } from '@/server/finance/cashbox';
 import { approveExpense, listExpenses, recordExpense, voidExpense } from '@/server/finance/expenses';
 import { recordPayment, reversePayment } from '@/server/finance/payments';
@@ -125,8 +125,32 @@ describe('the courier’s cash box', () => {
     await expect(recordPayment(w.sales, { orderId: o.orderId, kind: 'later', amount: '1', currency: 'USD', method: 'cash', cashBoxId: box })).rejects.toMatchObject({ status: 404 });
   });
 
+  it('cash moves from one box to another as one linked pair, cancelled together', async () => {
+    const box2 = (await saveBox(w.accountant, { name: 'صندوق المزة', holderId: w.ids.courier2 })).id;
+    const bal2 = async () => (await boxBalances(w.db, box2)).find((b) => b.currency === 'USD')?.balance ?? '0.00';
+    expect((await transferTargets(w.courier, box)).map((t) => t.id)).toEqual([box2]);
+    await expect(transferCash(w.courier, box, { toBoxId: box2, amount: '1000', currency: 'USD' })).rejects.toMatchObject({ code: 'INSUFFICIENT_CASH' });
+    await expect(transferCash(w.courier2, box, { toBoxId: box2, amount: '1', currency: 'USD' })).rejects.toMatchObject({ status: 404 }); // not his box
+    await expect(transferCash(w.courier, box, { toBoxId: box, amount: '1', currency: 'USD' })).rejects.toMatchObject({ code: 'SAME_BOX' });
+    const t = await transferCash(w.courier, box, { toBoxId: box2, amount: '10', currency: 'USD', note: 'فراطة' });
+    expect(await bal()).toBe('13.00');
+    expect(await bal2()).toBe('10.00');
+    const labels = (await boxDetail(w.courier2, box2)).ledger.map((r) => r.label);
+    expect(labels).toContain('تحويل من صندوق آخر');
+    // the receiver's leg cannot be cancelled alone: voiding either side cancels both
+    const inLeg = (await w.db.query<{ id: string }>("SELECT id FROM cash_movements WHERE transfer_id = $1 AND kind = 'transfer_in'", [t.transferId])).rows[0].id;
+    await voidMovement(w.accountant, inLeg, 'تحويل بالخطأ');
+    expect(await bal()).toBe('23.00');
+    expect(await bal2()).toBe('0.00');
+    // once the receiving box is closed, a transfer into it can no longer be cancelled
+    const t2 = await transferCash(w.accountant, box, { toBoxId: box2, amount: '3', currency: 'USD' });
+    await closeBox(w.courier2, box2, { counted: [{ currency: 'USD', amount: '3' }] });
+    await expect(voidMovement(w.accountant, t2.id, 'خطأ')).rejects.toMatchObject({ code: 'BOX_PERIOD_CLOSED' });
+    expect(await bal()).toBe('20.00');
+  });
+
   it('only the holder and managers see the box', async () => {
-    expect(await listBoxes(w.courier2)).toEqual([]);
+    expect((await listBoxes(w.courier2)).map((b) => b.name)).toEqual(['صندوق المزة']); // his own box only
     await expect(boxDetail(w.courier2, box)).rejects.toMatchObject({ status: 404 });
     await expect(listBoxes(w.sales)).rejects.toMatchObject({ status: 403 });
     const d = await boxDetail(w.courier, box);
