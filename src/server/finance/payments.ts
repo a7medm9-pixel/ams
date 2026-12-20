@@ -9,6 +9,7 @@ import { refreshOrder } from '../orders/status';
 import { scopeOrders, visibleOrder, type OrderRow } from '../orders/service';
 import { getSetting, loadSettings } from '../settings';
 import { loadOrderFinance } from './loaders';
+import { assertBoxWritable, assertCanBookInto, boxOfHolder } from './cashbox';
 import { dayRange } from '../dates';
 
 export type PaymentKind = 'deposit' | 'later' | 'delivery_collection' | 'refund';
@@ -28,6 +29,8 @@ export interface RecordPaymentInput {
   note?: string | null;
   idempotencyKey?: string | null;
   legacyRef?: string | null;
+  /** the cash box the money went into (a courier's collections go to his own box automatically) */
+  cashBoxId?: string | null;
 }
 
 /** Converts a payment to USD (at the rate in force) and to the order currency (via USD at the order's locked rate). */
@@ -63,14 +66,20 @@ export async function insertPayment(
   const { usd, credited } = convertPayment(amount, input.currency, D(fx), order);
   if (credited.lte(0)) throw badRequest('AMOUNT_TOO_SMALL', 'المبلغ صغير جداً بعد التحويل');
   await assertAttachmentUsable({ ...c, tx }, input.receiptAttachmentId);
+  let boxId = input.cashBoxId ?? null;
+  if (!boxId && input.kind === 'delivery_collection' && input.receivedBy) {
+    const box = await boxOfHolder(tx, input.receivedBy);
+    if (box && paidAt.getTime() >= new Date(box.opened_at).getTime()) boxId = box.id;
+  }
+  if (boxId) await assertBoxWritable(tx, boxId, paidAt);
   const r = await tx.query<{ id: string }>(
     `INSERT INTO payments(order_id, kind, amount, currency, fx_rate, usd_amount, credited_amount, method, reference, receipt_attachment_id, received_by, delivery_id,
-                          paid_at, status, approved_by, approved_at, note, legacy_ref, idempotency_key, created_by)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING id`,
+                          paid_at, status, approved_by, approved_at, note, legacy_ref, idempotency_key, created_by, cash_box_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING id`,
     [
       order.id, input.kind, amount.toString(), input.currency, fx, usd.toString(), credited.toString(), method, input.reference ?? null, input.receiptAttachmentId ?? null,
       input.receivedBy ?? null, input.deliveryId ?? null, paidAt, status, status === 'approved' ? c.actor?.id ?? null : null, status === 'approved' ? c.now() : null,
-      input.note ?? null, input.legacyRef ?? null, input.idempotencyKey ?? null, c.actor?.id ?? null,
+      input.note ?? null, input.legacyRef ?? null, input.idempotencyKey ?? null, c.actor?.id ?? null, boxId,
     ],
   );
   await linkAttachment({ ...c, tx }, input.receiptAttachmentId, 'payments', r.rows[0].id);
@@ -85,6 +94,7 @@ export async function recordPayment(ctx: Ctx, input: RecordPaymentInput) {
     const order = await visibleOrder(c, input.orderId, { lock: true });
     if (order.is_draft) throw conflict('IS_DRAFT', 'الطلب مسودة؛ أرسله أولاً');
     if (order.cancelled_at && input.kind !== 'refund') throw conflict('ORDER_CANCELLED', 'الطلب ملغي: يمكن تسجيل استرداد فقط');
+    if (input.cashBoxId) await assertCanBookInto(c, tx, input.cashBoxId);
     const sod = await getSetting<boolean>(tx, 'finance.segregation_of_duties');
     if (input.kind === 'refund') {
       const fin = (await loadOrderFinance(tx, [order.id])).get(order.id)!;
@@ -138,6 +148,8 @@ export async function rejectPayment(ctx: Ctx, id: string, reason: string) {
     if (p.status !== 'pending') throw conflict('ALREADY_DECIDED', 'تم البت في الدفعة مسبقاً');
     const settled = (await tx.query("SELECT 1 FROM settlement_items si JOIN settlements s ON s.id = si.settlement_id WHERE si.payment_id = $1 AND s.status = 'posted'", [id])).rowCount;
     if (settled) throw conflict('IN_SETTLEMENT', 'الدفعة مشمولة بتسوية. أبطل التسوية أولاً.');
+    // money that was already counted in a box closing cannot disappear from it
+    if (p.cash_box_id) await assertBoxWritable(tx, p.cash_box_id, new Date(p.paid_at));
     await tx.query("UPDATE payments SET status = 'rejected', reject_reason = $2, approved_by = $3, approved_at = $4 WHERE id = $1", [id, reason.trim(), c.actor!.id, c.now()]);
     await refreshOrder(tx, p.order_id, { actorId: c.actor!.id, now: c.now() });
   });
@@ -154,12 +166,13 @@ export async function reversePayment(ctx: Ctx, id: string, reason: string) {
     if (p.status !== 'approved') throw conflict('NOT_APPROVED', 'يمكن عكس الدفعات المعتمدة فقط؛ ارفض الدفعة المعلّقة بدلاً من ذلك');
     if (p.reversed_at) throw conflict('ALREADY_REVERSED', 'الدفعة معكوسة مسبقاً');
     const settled = (await tx.query("SELECT 1 FROM settlement_items si JOIN settlements s ON s.id = si.settlement_id WHERE si.payment_id = $1 AND s.status = 'posted'", [id])).rowCount;
+    if (p.cash_box_id) await assertBoxWritable(tx, p.cash_box_id, c.now());
     if (settled) throw conflict('IN_SETTLEMENT', 'الدفعة مشمولة بتسوية مندوب. أبطل التسوية أولاً (تعود الدفعة إلى «بانتظار الاعتماد»)، ثم ارفضها إن كانت خاطئة.');
     const r = await tx.query<{ id: string }>(
       `INSERT INTO payments(order_id, kind, entry_kind, reverses_payment_id, amount, currency, fx_rate, usd_amount, credited_amount, method, reference, paid_at, status,
-                            approved_by, approved_at, note, created_by)
-       VALUES ($1,$2,'reversal',$3,$4,$5,$6,$7,$8,$9,$10,$11,'approved',$12,$11,$13,$12) RETURNING id`,
-      [p.order_id, p.kind, id, p.amount, p.currency, p.fx_rate, p.usd_amount, p.credited_amount, p.method, p.reference, c.now(), c.actor!.id, reason.trim()],
+                            approved_by, approved_at, note, created_by, cash_box_id)
+       VALUES ($1,$2,'reversal',$3,$4,$5,$6,$7,$8,$9,$10,$11,'approved',$12,$11,$13,$12,$14) RETURNING id`,
+      [p.order_id, p.kind, id, p.amount, p.currency, p.fx_rate, p.usd_amount, p.credited_amount, p.method, p.reference, c.now(), c.actor!.id, reason.trim(), p.cash_box_id ?? null],
     );
     await tx.query('UPDATE payments SET reversed_at = $2 WHERE id = $1', [id, c.now()]);
     await audit(c, { action: 'payment.reverse', entityType: 'payments', entityId: id, after: { reversalId: r.rows[0].id }, reason });

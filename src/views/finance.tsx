@@ -229,7 +229,7 @@ function PaymentsTab() {
 interface ExpenseT {
   id: string; kind: 'expense' | 'adjustment'; adjusts_expense_id: string | null; owner_type: 'order' | 'shipment' | 'general'; owner_order_id: string | null; order_ref: string | null;
   owner_shipment_id: string | null; slice_shipment_id: string | null; shipment_ref: string | null; category: string; category_id: string; amount: string; currency: string; fx_rate: string;
-  usd_amount: string; expense_date: string; paid_to: string | null; method: string | null; description: string | null; status: string; reason: string | null; created_by_name: string | null; created_by: string | null; receipt_attachment_id?: string | null;
+  usd_amount: string; expense_date: string; paid_to: string | null; method: string | null; description: string | null; status: string; reason: string | null; created_by_name: string | null; created_by: string | null; receipt_attachment_id?: string | null; cash_box?: string | null;
 }
 interface Cat { id: string; key: string; name_ar: string; suggested_owner: 'order' | 'shipment' | 'general'; is_active: boolean }
 
@@ -262,6 +262,7 @@ function ExpensesTab() {
       cell: (e) => (
         <div style={e.status === 'void' ? { opacity: 0.55, textDecoration: 'line-through' } : undefined}>
           {e.category} {e.kind === 'adjustment' && <Badge tone="violet">قيد تعديل</Badge>}
+          {e.cash_box && <Badge tone="gold">من {e.cash_box}</Badge>}
           {(e.description || e.paid_to) && (
             <div className="faint" style={{ fontSize: '.78rem' }}>
               {e.description}

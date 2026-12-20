@@ -2,6 +2,7 @@ import { D, toUsd } from '@/lib/money';
 import { assertCan, audit, can, inTx, reader, type Ctx } from '../ctx';
 import { nextRef, orderBy, pageOf, paged, Where, type PageInput } from '../common';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../errors';
+import type { Tx } from '../db';
 import { withIdempotency } from '../idempotency';
 import { refreshOrder } from '../orders/status';
 import { getSetting } from '../settings';
@@ -79,41 +80,47 @@ export interface SettleInput {
 export async function createSettlement(ctx: Ctx, input: SettleInput) {
   assertCan(ctx, 'settlements.manage');
   if (!input.items?.length) throw badRequest('ITEMS_REQUIRED', 'اختر مبالغ للتسوية');
-  return withIdempotency(ctx, { scope: 'settlement', key: input.idempotencyKey, payload: { ...input, idempotencyKey: undefined } }, async (tx, c) => {
-    if (!(await tx.query('SELECT 1 FROM users WHERE id = $1', [input.courierId])).rowCount) throw notFound('المندوب');
-    const ref = await nextRef(tx, 'STL', 'settlement', c.now());
-    const autoApprove = await getSetting<boolean>(tx, 'finance.auto_approve_collection_on_settlement');
-    const sid = (
-      await tx.query<{ id: string }>('INSERT INTO settlements(ref, courier_id, settled_at, note, created_by, idempotency_key) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id', [
-        ref, input.courierId, c.now(), input.note ?? null, c.actor!.id, input.idempotencyKey ?? null,
-      ])
-    ).rows[0].id;
-    const touched = new Set<string>();
-    const seen = new Set<string>();
-    let totalUsd = D(0);
-    for (const it of input.items) {
-      if (seen.has(it.paymentId)) throw badRequest('DUPLICATE_ITEM', 'تكرار دفعة في نفس التسوية');
-      seen.add(it.paymentId);
-      const amount = D(it.amount);
-      if (amount.isNaN() || amount.lte(0)) throw badRequest('INVALID_AMOUNT', 'مبلغ التسوية يجب أن يكون أكبر من صفر');
-      const p = (await tx.query<any>('SELECT * FROM payments WHERE id = $1 FOR UPDATE', [it.paymentId])).rows[0];
-      if (!p || p.kind !== 'delivery_collection' || p.entry_kind !== 'payment' || p.received_by !== input.courierId) throw unprocessable('NOT_A_COLLECTION', 'الدفعة ليست من قبض هذا المندوب');
-      if (p.status === 'rejected' || p.reversed_at) throw unprocessable('PAYMENT_VOID', 'الدفعة مرفوضة أو معكوسة');
-      const done = (await tx.query<{ s: string }>("SELECT COALESCE(SUM(si.amount),0)::text AS s FROM settlement_items si JOIN settlements s ON s.id = si.settlement_id WHERE si.payment_id = $1 AND s.status = 'posted' AND s.id <> $2", [p.id, sid])).rows[0].s;
-      const open = D(p.amount).minus(D(done));
-      if (amount.gt(open)) throw unprocessable('OVER_SETTLED', `المتبقي من هذه الدفعة ${open.toFixed(2)} ${p.currency} فقط`);
-      const usd = toUsd(amount, p.fx_rate, 2);
-      totalUsd = totalUsd.plus(usd);
-      await tx.query('INSERT INTO settlement_items(settlement_id, payment_id, amount, currency, usd_amount) VALUES ($1,$2,$3,$4,$5)', [sid, p.id, amount.toString(), p.currency, usd.toString()]);
-      if (open.minus(amount).isZero() && p.status === 'pending' && autoApprove) {
-        await tx.query("UPDATE payments SET status = 'approved', approved_by = $2, approved_at = $3 WHERE id = $1", [p.id, c.actor!.id, c.now()]);
-        touched.add(p.order_id);
-      }
+  return withIdempotency(ctx, { scope: 'settlement', key: input.idempotencyKey, payload: { ...input, idempotencyKey: undefined } }, async (tx, c) => createSettlementTx(tx, c, input));
+}
+
+/** The settlement itself. Also used by a cash-box closing, which confirms the holder's collections into his box. */
+export async function createSettlementTx(tx: Tx, c: Ctx, input: SettleInput, opts: { fromClosing?: boolean } = {}) {
+  if (!input.items?.length) throw badRequest('ITEMS_REQUIRED', 'اختر مبالغ للتسوية');
+  if (!(await tx.query('SELECT 1 FROM users WHERE id = $1', [input.courierId])).rowCount) throw notFound('المندوب');
+  const ref = await nextRef(tx, 'STL', 'settlement', c.now());
+  const autoApprove = await getSetting<boolean>(tx, 'finance.auto_approve_collection_on_settlement');
+  const sid = (
+    await tx.query<{ id: string }>('INSERT INTO settlements(ref, courier_id, settled_at, note, created_by, idempotency_key) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id', [
+      ref, input.courierId, c.now(), input.note ?? null, c.actor!.id, input.idempotencyKey ?? null,
+    ])
+  ).rows[0].id;
+  const touched = new Set<string>();
+  const seen = new Set<string>();
+  let totalUsd = D(0);
+  for (const it of input.items) {
+    if (seen.has(it.paymentId)) throw badRequest('DUPLICATE_ITEM', 'تكرار دفعة في نفس التسوية');
+    seen.add(it.paymentId);
+    const amount = D(it.amount);
+    if (amount.isNaN() || amount.lte(0)) throw badRequest('INVALID_AMOUNT', 'مبلغ التسوية يجب أن يكون أكبر من صفر');
+    const p = (await tx.query<any>('SELECT * FROM payments WHERE id = $1 FOR UPDATE', [it.paymentId])).rows[0];
+    if (!p || p.kind !== 'delivery_collection' || p.entry_kind !== 'payment' || p.received_by !== input.courierId) throw unprocessable('NOT_A_COLLECTION', 'الدفعة ليست من قبض هذا المندوب');
+    if (p.status === 'rejected' || p.reversed_at) throw unprocessable('PAYMENT_VOID', 'الدفعة مرفوضة أو معكوسة');
+    // cash that went into a box is confirmed by that box's closing; what the holder hands over is recorded on the box page
+    if (p.cash_box_id && !opts.fromClosing) throw conflict('IN_CASH_BOX', 'هذا المبلغ في صندوق المندوب: يُؤكَّد عند تسكير الصندوق، وما يسلّمه للإدارة يُسجَّل من صفحة الصندوق.');
+    const done = (await tx.query<{ s: string }>("SELECT COALESCE(SUM(si.amount),0)::text AS s FROM settlement_items si JOIN settlements s ON s.id = si.settlement_id WHERE si.payment_id = $1 AND s.status = 'posted' AND s.id <> $2", [p.id, sid])).rows[0].s;
+    const open = D(p.amount).minus(D(done));
+    if (amount.gt(open)) throw unprocessable('OVER_SETTLED', `المتبقي من هذه الدفعة ${open.toFixed(2)} ${p.currency} فقط`);
+    const usd = toUsd(amount, p.fx_rate, 2);
+    totalUsd = totalUsd.plus(usd);
+    await tx.query('INSERT INTO settlement_items(settlement_id, payment_id, amount, currency, usd_amount) VALUES ($1,$2,$3,$4,$5)', [sid, p.id, amount.toString(), p.currency, usd.toString()]);
+    if (open.minus(amount).isZero() && p.status === 'pending' && autoApprove) {
+      await tx.query("UPDATE payments SET status = 'approved', approved_by = $2, approved_at = $3 WHERE id = $1", [p.id, c.actor!.id, c.now()]);
+      touched.add(p.order_id);
     }
-    for (const oid of touched) await refreshOrder(tx, oid, { actorId: c.actor!.id, now: c.now() });
-    await audit(c, { action: 'settlement.create', entityType: 'settlements', entityId: sid, after: { courierId: input.courierId, totalUsd: totalUsd.toFixed(2), items: input.items.length } });
-    return { id: sid, ref, totalUsd: totalUsd.toFixed(2), approvedOrders: touched.size };
-  });
+  }
+  for (const oid of touched) await refreshOrder(tx, oid, { actorId: c.actor!.id, now: c.now() });
+  await audit(c, { action: 'settlement.create', entityType: 'settlements', entityId: sid, after: { courierId: input.courierId, totalUsd: totalUsd.toFixed(2), items: input.items.length } });
+  return { id: sid, ref, totalUsd: totalUsd.toFixed(2), approvedOrders: touched.size };
 }
 
 /**
@@ -130,6 +137,7 @@ export async function voidSettlement(ctx: Ctx, id: string, reason: string) {
     const s = (await tx.query<any>('SELECT * FROM settlements WHERE id = $1 FOR UPDATE', [id])).rows[0];
     if (!s) throw notFound('التسوية');
     if (s.status === 'void') throw conflict('ALREADY_VOID', 'التسوية مبطلة مسبقاً');
+    if ((await tx.query('SELECT 1 FROM cash_closings WHERE settlement_id = $1', [id])).rowCount) throw conflict('FROM_CLOSING', 'هذه التسوية جزء من تسكير صندوق ولا تُبطل');
     await tx.query("UPDATE settlements SET status = 'void', voided_by = $2, voided_at = $3, void_reason = $4 WHERE id = $1", [id, c.actor!.id, c.now(), reason.trim()]);
 
     const covered = (

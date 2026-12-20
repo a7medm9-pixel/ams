@@ -46,6 +46,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
   {
     group: 'المالية والتقارير',
     items: [
+      { href: '/app/cashbox', label: 'الصندوق', icon: 'dollar', show: (s) => s.canAny('cashbox.use', 'cashbox.manage'), mobile: true },
       { href: '/app/finance', label: 'المالية', icon: 'wallet', show: (s) => s.canAny('payments.view', 'expenses.view', 'settlements.manage', 'fx.manage', 'commissions.view_all', 'commissions.manage', 'commissions.view_own', 'shipments.expenses', 'purchases.pay_supplier'), mobile: true },
       { href: '/app/reports', label: 'التقارير', icon: 'chart', show: (s) => s.canAny('reports.view', 'reports.finance') },
     ],

@@ -193,6 +193,16 @@
 | POST | `/api/v1/settlements` | تسوية نقدية مع مندوب: استلام مبلغ مقابل تحصيلات محددة (جزئي مسموح) | staff | `settlements.manage` |
 | GET | `/api/v1/settlements/:id` | تفاصيل تسوية | staff | `settlements.manage` `deliveries.view_all` |
 | POST | `/api/v1/settlements/:id/void` | إلغاء تسوية بقيد معاكس | staff | `settlements.manage` |
+| GET | `/api/v1/cashboxes` | الصناديق النقدية وأرصدتها (المندوب يرى صندوقه فقط) | staff | `cashbox.use` `cashbox.manage` |
+| POST | `/api/v1/cashboxes` | إنشاء صندوق (مع رصيد افتتاحي) — ما يقبضه حامله عند التسليم يدخل الصندوق تلقائياً | staff | `cashbox.manage` |
+| PUT | `/api/v1/cashboxes/:id` | تعديل صندوق (الاسم/الحامل/الإيقاف) | staff | `cashbox.manage` |
+| GET | `/api/v1/cashboxes/:id` | كشف الصندوق: الرصيد وكل حركة دخلت أو خرجت | staff | `cashbox.use` `cashbox.manage` |
+| GET | `/api/v1/cashboxes/:id/closing-preview` | ما يجب أن يكون في الصندوق الآن (قبل الجرد والتسكير) | staff | `cashbox.use` `cashbox.manage` |
+| POST | `/api/v1/cashboxes/:id/close` | تسكير الصندوق: جرد المبلغ الفعلي، تسجيل الفرق، وتأكيد تحصيلات المندوب | staff | `cashbox.use` `cashbox.manage` |
+| GET | `/api/v1/cashboxes/:id/closings` | سجل تسكيرات الصندوق | staff | `cashbox.use` `cashbox.manage` |
+| POST | `/api/v1/cashboxes/:id/movements` | سحب شخصي / تسليم للإدارة (تدوير رأس المال) / إيداع — ليست مصاريف | staff | `cashbox.use` `cashbox.manage` |
+| POST | `/api/v1/cash-movements/:id/void` | إلغاء حركة صندوق أُدخلت خطأً (قبل التسكير فقط) | staff | `cashbox.manage` |
+| POST | `/api/v1/cashboxes/:id/expenses` | مصروف مدفوع نقداً من الصندوق (يسجّله حامل الصندوق ويعتمده المحاسب) | staff | `cashbox.use` `cashbox.manage` |
 
 ### commissions
 

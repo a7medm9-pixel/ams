@@ -424,6 +424,12 @@ export async function seedDemo(db: Db, opts: DemoOptions = {}): Promise<DemoResu
     }
 
     // ── 6. deliveries, cash collected by couriers ──
+    // courier1 holds «صندوق الشام»: what he collects goes into it and is confirmed when he closes it
+    let boxId: string | null = null;
+    await soft('صندوق الشام', async () => {
+      boxId = (await acc.post('/cashboxes', { name: 'صندوق الشام', holderId: ids.courier1, notes: 'النقد الموجود مع مندوب دمشق', opening: [{ currency: 'USD', amount: '200' }] })).id;
+      bump('cash_boxes');
+    });
     log('• التوصيل وتحصيل المندوبين');
     const deliverable = placed.flatMap((p) => p.lots.filter((l) => ['out', 'delivered', 'partial', 'failed'].includes(l.def.stage)).map((l) => ({ p, l })));
     for (const { p, l } of deliverable) {
@@ -456,13 +462,26 @@ export async function seedDemo(db: Db, opts: DemoOptions = {}): Promise<DemoResu
 
     // ── 7. courier settlement (courier1 mostly settled, courier2 left open), supplier payments, adjustments, exceptions ──
     log('• تسوية المندوب والمدفوعات للموردين والاستثناءات');
-    await soft('تسوية المندوب 1', async () => {
-      const open = await acc.get(`/couriers/${ids.courier1}/open-collections`);
-      const items = (open as J[]).slice(0, Math.max((open as J[]).length - 1, 0)).map((x) => ({ paymentId: x.id, amount: String(x.outstanding ?? x.amount) }));
+    await soft('تسوية المندوب 2', async () => {
+      const open = await acc.get(`/couriers/${ids.courier2}/open-collections`);
+      const items = (open as J[]).slice(0, Math.max((open as J[]).length - 1, 0)).map((x) => ({ paymentId: x.id, amount: String(x.open_amount ?? x.amount) }));
       if (items.length) {
-        await acc.post('/settlements', { courierId: ids.courier1, items, note: 'تسوية تجريبية' }, key('stl'));
+        await acc.post('/settlements', { courierId: ids.courier2, items, note: 'تسوية تجريبية' }, key('stl'));
         bump('settlements');
       }
+    });
+    await soft('حركة صندوق الشام وتسكيره', async () => {
+      if (!boxId) return;
+      const box = br.courier1;
+      await box.post(`/cashboxes/${boxId}/expenses`, { categoryId: cat.other, amount: '12', currency: 'USD', paidTo: 'محطة وقود', description: 'بنزين للتوصيل' }, key('cbx'));
+      await box.post(`/cashboxes/${boxId}/movements`, { kind: 'capital_transfer', amount: '100', currency: 'USD', recipient: 'الإدارة', note: 'لشراء بضاعة جديدة' }, key('mov'));
+      await acc.post(`/cashboxes/${boxId}/movements`, { kind: 'owner_draw', amount: '30', currency: 'USD', recipient: 'الأهل', note: 'سحب شخصي' }, key('mov'));
+      const pv = await box.get(`/cashboxes/${boxId}/closing-preview`);
+      const counted = (pv.expected as J[]).filter((x) => Number(x.balance) !== 0).map((x) => ({ currency: x.currency, amount: x.balance }));
+      await box.post(`/cashboxes/${boxId}/close`, { counted, note: 'تسكير تجريبي' }, key('cls'));
+      // after the closing: today's activity so far
+      await box.post(`/cashboxes/${boxId}/expenses`, { categoryId: cat.other, amount: '5', currency: 'USD', paidTo: 'مكتب', description: 'ضيافة' }, key('cbx'));
+      bump('cash_closings');
     });
     await soft('دفعات الموردين', async () => {
       await acc.post('/supplier-payments', { supplierId: sup.ae1, amount: '1500', currency: 'AED', method: 'bank_transfer', reference: 'DEMO-SUP-001', note: 'دفعة جزئية' }, key('sup'));

@@ -1,0 +1,68 @@
+import { z } from 'zod';
+import {
+  boxDetail, closeBox, closingPreview, listBoxes, listClosings, recordMovement, saveBox, voidMovement,
+} from '../../finance/cashbox';
+import { recordExpense } from '../../finance/expenses';
+import { route, type AnyRoute } from '../core';
+import { body, currency, day, id, idempotencyKey, instant, money, note, query, qInt, reason, str } from '../schema';
+
+const USE = ['cashbox.use', 'cashbox.manage'];
+const amountLine = z.strictObject({ currency, amount: money });
+
+export const cashboxRoutes: AnyRoute[] = [
+  route({
+    method: 'GET', path: '/cashboxes', tag: 'finance', summary: 'الصناديق النقدية وأرصدتها (المندوب يرى صندوقه فقط)', auth: 'staff', perm: USE,
+    input: query({}), handler: async ({ ctx }) => listBoxes(ctx),
+  }),
+  route({
+    method: 'POST', path: '/cashboxes', tag: 'finance', summary: 'إنشاء صندوق (مع رصيد افتتاحي) — ما يقبضه حامله عند التسليم يدخل الصندوق تلقائياً', auth: 'staff', perm: ['cashbox.manage'], success: 201,
+    input: body({ name: str(80).min(2), holderId: id.nullable().optional(), notes: note.nullable().optional(), opening: z.array(amountLine).max(6).optional() }),
+    handler: async ({ ctx, input }) => saveBox(ctx, input),
+  }),
+  route({
+    method: 'PUT', path: '/cashboxes/:id', tag: 'finance', summary: 'تعديل صندوق (الاسم/الحامل/الإيقاف)', auth: 'staff', perm: ['cashbox.manage'],
+    input: body({ id, name: str(80).min(2), holderId: id.nullable().optional(), isActive: z.boolean().optional(), notes: note.nullable().optional() }),
+    handler: async ({ ctx, input }) => saveBox(ctx, input),
+  }),
+  route({
+    method: 'GET', path: '/cashboxes/:id', tag: 'finance', summary: 'كشف الصندوق: الرصيد وكل حركة دخلت أو خرجت', auth: 'staff', perm: USE,
+    input: query({ id, from: day.optional(), to: day.optional(), limit: qInt.min(1).max(2000).optional() }),
+    handler: async ({ ctx, input }) => boxDetail(ctx, input.id, input),
+  }),
+  route({
+    method: 'GET', path: '/cashboxes/:id/closing-preview', tag: 'finance', summary: 'ما يجب أن يكون في الصندوق الآن (قبل الجرد والتسكير)', auth: 'staff', perm: USE,
+    input: query({ id }), handler: async ({ ctx, input }) => closingPreview(ctx, input.id),
+  }),
+  route({
+    method: 'POST', path: '/cashboxes/:id/close', tag: 'finance', summary: 'تسكير الصندوق: جرد المبلغ الفعلي، تسجيل الفرق، وتأكيد تحصيلات المندوب', auth: 'staff', perm: USE, success: 201, idempotent: true,
+    input: body({ id, counted: z.array(amountLine).max(6), note: note.nullable().optional(), idempotencyKey: idempotencyKey.nullable().optional() }),
+    handler: async ({ ctx, input }) => closeBox(ctx, input.id, input),
+  }),
+  route({
+    method: 'GET', path: '/cashboxes/:id/closings', tag: 'finance', summary: 'سجل تسكيرات الصندوق', auth: 'staff', perm: USE,
+    input: query({ id, limit: qInt.min(1).max(500).optional() }), handler: async ({ ctx, input }) => listClosings(ctx, input.id, input.limit),
+  }),
+  route({
+    method: 'POST', path: '/cashboxes/:id/movements', tag: 'finance', summary: 'سحب شخصي / تسليم للإدارة (تدوير رأس المال) / إيداع — ليست مصاريف', auth: 'staff', perm: USE, success: 201, idempotent: true,
+    input: body({
+      id, kind: z.enum(['owner_draw', 'capital_transfer', 'owner_deposit']), amount: money, currency,
+      recipient: str(160).nullable().optional(), note: note.nullable().optional(), idempotencyKey: idempotencyKey.nullable().optional(),
+    }),
+    handler: async ({ ctx, input }) => recordMovement(ctx, input.id, input),
+  }),
+  route({
+    method: 'POST', path: '/cash-movements/:id/void', tag: 'finance', summary: 'إلغاء حركة صندوق أُدخلت خطأً (قبل التسكير فقط)', auth: 'staff', perm: ['cashbox.manage'],
+    input: body({ id, reason }), handler: async ({ ctx, input }) => voidMovement(ctx, input.id, input.reason),
+  }),
+  route({
+    method: 'POST', path: '/cashboxes/:id/expenses', tag: 'finance', summary: 'مصروف مدفوع نقداً من الصندوق (يسجّله حامل الصندوق ويعتمده المحاسب)', auth: 'staff', perm: USE, success: 201, idempotent: true,
+    input: body({
+      id, categoryId: id, amount: money, currency, expenseDate: instant.optional(), paidTo: str(160).nullable().optional(), description: str(1000).nullable().optional(),
+      receiptAttachmentId: id.nullable().optional(), idempotencyKey: idempotencyKey.nullable().optional(),
+    }),
+    handler: async ({ ctx, input }) => {
+      const { id: boxId, ...rest } = input;
+      return recordExpense(ctx, { ...rest, ownerType: 'general', method: 'cash', cashBoxId: boxId });
+    },
+  }),
+];

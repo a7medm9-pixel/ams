@@ -8,6 +8,7 @@ import { withIdempotency } from '../idempotency';
 import { visibleOrder } from '../orders/service';
 import { getSetting, loadSettings } from '../settings';
 import { dayRange } from '../dates';
+import { assertBoxWritable, assertCanBookInto } from './cashbox';
 
 export interface RecordExpenseInput {
   categoryId: string;
@@ -28,12 +29,17 @@ export interface RecordExpenseInput {
   legacyRef?: string | null;
   /** bulk imports: keep the entry pending even for an approver, so accounting reviews it */
   forcePending?: boolean;
+  /** paid in cash from this box (the box holder records his own expenses this way) */
+  cashBoxId?: string | null;
 }
 
 /** Every expense has exactly ONE owner (order / shipment / company) — this is what prevents double counting. */
 export async function recordExpense(ctx: Ctx, input: RecordExpenseInput) {
   const a = ctx.actor!;
-  if (input.ownerType === 'shipment') {
+  if (input.cashBoxId && !can(a, 'expenses.record')) {
+    // the box holder (no general expense rights) may record company expenses paid from his own box
+    if (input.ownerType !== 'general' || !can(a, 'cashbox.use')) throw forbidden();
+  } else if (input.ownerType === 'shipment') {
     if (!can(a, 'shipments.expenses') && !can(a, 'expenses.record')) throw forbidden();
   } else assertCan(ctx, 'expenses.record');
   return withIdempotency(ctx, { scope: 'expense.record', key: input.idempotencyKey, payload: { ...input, idempotencyKey: undefined } }, async (tx, c) => {
@@ -79,16 +85,20 @@ export async function recordExpense(ctx: Ctx, input: RecordExpenseInput) {
     const fx = input.fxRate != null ? D(input.fxRate).toString() : await requireFx(tx, input.currency, date);
     if (input.fxRate != null && !can(c.actor, 'fx.manage')) throw forbidden('تحديد سعر الصرف يدوياً يتطلب صلاحية إدارة أسعار الصرف');
     const usd = toUsd(amount, fx, 2);
+    if (input.cashBoxId) {
+      await assertCanBookInto(c, tx, input.cashBoxId);
+      await assertBoxWritable(tx, input.cashBoxId, date);
+    }
     const auto = !input.forcePending && can(c.actor, 'expenses.approve') && !(await getSetting<boolean>(tx, 'finance.segregation_of_duties'));
     await assertAttachmentUsable(c, input.receiptAttachmentId);
     const r = await tx.query<{ id: string }>(
       `INSERT INTO expenses(category_id, owner_type, owner_order_id, owner_shipment_id, slice_shipment_id, amount, currency, fx_rate, usd_amount, expense_date, paid_to, method,
-                            description, receipt_attachment_id, status, approved_by, approved_at, legacy_ref, idempotency_key, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING id`,
+                            description, receipt_attachment_id, status, approved_by, approved_at, legacy_ref, idempotency_key, created_by, cash_box_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING id`,
       [
         input.categoryId, input.ownerType, orderId, shipmentId, slice, amount.toString(), input.currency, fx, usd.toString(), date, input.paidTo ?? null, input.method ?? null,
         input.description ?? null, input.receiptAttachmentId ?? null, auto ? 'approved' : 'pending', auto ? c.actor!.id : null, auto ? c.now() : null, input.legacyRef ?? null,
-        input.idempotencyKey ?? null, c.actor!.id,
+        input.idempotencyKey ?? null, c.actor!.id, input.cashBoxId ?? null,
       ],
     );
     await linkAttachment(c, input.receiptAttachmentId, 'expenses', r.rows[0].id);
@@ -103,6 +113,7 @@ export async function updatePendingExpense(ctx: Ctx, id: string, patch: { amount
     if (!e) throw notFound('المصروف');
     if (e.status !== 'pending') throw conflict('NOT_PENDING', 'المصروف المعتمد لا يُعدَّل مباشرة: سجّل قيد تعديل.');
     if (e.created_by !== c.actor!.id && !can(c.actor, 'expenses.approve')) throw forbidden();
+    if (e.cash_box_id && patch.amount !== undefined) await assertBoxWritable(tx, e.cash_box_id, new Date(e.expense_date));
     const sets: string[] = [];
     const vals: unknown[] = [];
     const set = (col: string, v: unknown) => {
@@ -157,6 +168,7 @@ export async function voidExpense(ctx: Ctx, id: string, reason: string) {
       if (closed) throw conflict('SHIPMENT_CLOSED', 'الشحنة مغلقة مالياً: سجّل قيد تعديل أو أعد فتحها.');
     }
     if (e.kind === 'adjustment') throw conflict('IS_ADJUSTMENT', 'قيد التعديل لا يُلغى؛ سجّل تعديلاً معاكساً');
+    if (e.cash_box_id) await assertBoxWritable(tx, e.cash_box_id, new Date(e.expense_date));
     await tx.query("UPDATE expenses SET status = 'void', reason = $2 WHERE id = $1", [id, reason.trim()]);
     await audit(c, { action: 'expense.void', entityType: 'expenses', entityId: id, reason });
   });
@@ -177,14 +189,15 @@ export async function adjustExpense(ctx: Ctx, expenseId: string, input: { amount
     const sumRow = (await tx.query<{ s: string }>(
       "SELECT (SELECT amount FROM expenses WHERE id = $1) + COALESCE(SUM(amount) FILTER (WHERE status IN ('approved','pending')), 0) AS s FROM expenses WHERE adjusts_expense_id = $1", [expenseId])).rows[0].s;
     if (D(sumRow).plus(delta).lt(0)) throw unprocessable('ADJUSTMENT_TOO_LARGE', 'التعديل يجعل إجمالي المصروف سالباً');
+    if (e.cash_box_id) await assertBoxWritable(tx, e.cash_box_id, c.now());
     const usd = toUsd(delta, e.fx_rate, 2);
     const auto = can(c.actor, 'expenses.approve') && !(await getSetting<boolean>(tx, 'finance.segregation_of_duties'));
     const r = await tx.query<{ id: string }>(
       `INSERT INTO expenses(kind, adjusts_expense_id, category_id, owner_type, owner_order_id, owner_shipment_id, slice_shipment_id, amount, currency, fx_rate, usd_amount,
-                            expense_date, description, status, approved_by, approved_at, reason, idempotency_key, created_by)
-       VALUES ('adjustment',$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id`,
+                            expense_date, description, status, approved_by, approved_at, reason, idempotency_key, created_by, cash_box_id)
+       VALUES ('adjustment',$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING id`,
       [expenseId, e.category_id, e.owner_type, e.owner_order_id, e.owner_shipment_id, e.slice_shipment_id, delta.toString(), e.currency, e.fx_rate, usd.toString(), c.now(),
-       `تعديل على مصروف: ${input.reason.trim()}`, auto ? 'approved' : 'pending', auto ? c.actor!.id : null, auto ? c.now() : null, input.reason.trim(), input.idempotencyKey ?? null, c.actor!.id],
+       `تعديل على مصروف: ${input.reason.trim()}`, auto ? 'approved' : 'pending', auto ? c.actor!.id : null, auto ? c.now() : null, input.reason.trim(), input.idempotencyKey ?? null, c.actor!.id, e.cash_box_id ?? null],
     );
     await audit(c, { action: 'expense.adjust', entityType: 'expenses', entityId: expenseId, after: { adjustmentId: r.rows[0].id, amount: delta.toString() }, reason: input.reason });
     return { id: r.rows[0].id, status: auto ? 'approved' : 'pending' };
@@ -229,14 +242,14 @@ export async function listExpenses(ctx: Ctx, f: ExpenseFilters = {}) {
     w.add(`(e.description ILIKE ${w.p(t)} OR e.paid_to ILIKE ${w.p(t)} OR o.ref ILIKE ${w.p(t)} OR s.ref ILIKE ${w.p(t)})`);
   }
   const from = `FROM expenses e JOIN expense_categories cat ON cat.id = e.category_id LEFT JOIN orders o ON o.id = e.owner_order_id
-                LEFT JOIN shipments s ON s.id = COALESCE(e.owner_shipment_id, e.slice_shipment_id) LEFT JOIN users u ON u.id = e.created_by`;
+                LEFT JOIN shipments s ON s.id = COALESCE(e.owner_shipment_id, e.slice_shipment_id) LEFT JOIN users u ON u.id = e.created_by LEFT JOIN cash_boxes cb ON cb.id = e.cash_box_id`;
   const q = reader(ctx);
   const total = (await q.query<{ n: number }>(`SELECT count(*)::int AS n ${from} ${w.sql}`, w.params)).rows[0].n;
   const order = orderBy(f.sort, f.dir, { date: 'e.expense_date', amount: 'e.usd_amount', created: 'e.created_at' }, 'e.expense_date');
   const rows = (
     await q.query<any>(
       `SELECT e.id, e.kind, e.adjusts_expense_id, e.owner_type, e.owner_order_id, o.ref AS order_ref, e.owner_shipment_id, e.slice_shipment_id, s.ref AS shipment_ref,
-              cat.name_ar AS category, e.category_id, e.amount::text, e.currency, e.fx_rate::text, e.usd_amount::text, e.expense_date, e.paid_to, e.method, e.description,
+              cat.name_ar AS category, e.category_id, e.amount::text, e.currency, e.fx_rate::text, e.usd_amount::text, e.expense_date, e.paid_to, e.method, e.description, cb.name AS cash_box,
               e.status, e.reason, e.receipt_attachment_id, u.full_name AS created_by_name, e.created_by, e.created_at
          ${from} ${w.sql} ORDER BY ${order}, e.id LIMIT ${pg.limit} OFFSET ${pg.offset}`,
       w.params,
