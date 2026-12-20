@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
-import { TRACKING_CODE_LENGTH, codeFromInput, groupCode } from '@/lib/tracking-code';
+import { ORDER_REF_HINT, TRACKING_CODE_LENGTH, codeFromInput, groupCode, looksLikeOrderRef } from '@/lib/tracking-code';
 import { getPublicConfig } from '@/server/portal/config';
 import { PortalShell } from '../_portal/shell';
 import { TrackForm } from '../_portal/track-form';
@@ -15,7 +15,7 @@ export default async function TrackPage({ searchParams }: { searchParams: Promis
   if (raw) {
     const code = codeFromInput(raw.slice(0, 200));
     if (code.length === TRACKING_CODE_LENGTH) redirect(`/track/${groupCode(code)}`);
-    error = 'رمز التتبع غير مكتمل. انسخه كاملاً من الرسالة التي وصلتك.';
+    error = looksLikeOrderRef(raw.slice(0, 200)) ? ORDER_REF_HINT : 'رمز التتبع غير مكتمل. انسخه كاملاً من الرسالة التي وصلتك.';
   }
   const cfg = await getPublicConfig();
   return (

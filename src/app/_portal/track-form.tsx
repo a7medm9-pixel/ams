@@ -1,7 +1,7 @@
 'use client';
 import { useRouter } from 'next/navigation';
 import { useId, useState } from 'react';
-import { TRACKING_CODE_LENGTH, codeFromInput, groupCode } from '@/lib/tracking-code';
+import { ORDER_REF_HINT, TRACKING_CODE_LENGTH, codeFromInput, groupCode, looksLikeOrderRef } from '@/lib/tracking-code';
 
 /** The tracking field: accepts the code or a pasted link, in any case and with or without dashes. */
 export function TrackForm({ initialError = '' }: { initialError?: string }) {
@@ -15,6 +15,7 @@ export function TrackForm({ initialError = '' }: { initialError?: string }) {
     e.preventDefault();
     const code = codeFromInput(value);
     if (!code) return setErr('اكتب رمز التتبع الذي وصلك على واتساب.');
+    if (looksLikeOrderRef(value)) return setErr(ORDER_REF_HINT);
     if (code.length !== TRACKING_CODE_LENGTH) return setErr('رمز التتبع غير مكتمل. انسخه كاملاً من الرسالة التي وصلتك.');
     setErr('');
     setBusy(true);
