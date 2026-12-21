@@ -16,6 +16,7 @@ import {
 import type { Db, Queryable } from '../db';
 import { AppError, badRequest, conflict, notFound } from '../errors';
 import { loadOrderFinance } from '../finance/loaders';
+import { publicItemPhotos, type PublicItemPhoto } from '../logistics/item-photos';
 import { enforce } from '../ratelimit';
 import { loadSettings } from '../settings';
 
@@ -68,6 +69,8 @@ export interface PublicOrder {
   /** false when product names are withheld from the public link (they are shown in "my orders" after phone verification) */
   itemNamesShown: boolean;
   timeline: PublicTimelineEntry[];
+  /** photos of the goods taken when they were received at the origin warehouse (this order's lines only; empty when switched off) */
+  photos: PublicItemPhoto[];
   feedback: { submitted: boolean; expired: boolean; url: string | null } | null;
 }
 
@@ -166,6 +169,7 @@ export async function trackByToken(db: Db, rawToken: string, env: PortalEnv = {}
     items,
     itemNamesShown: showNames,
     timeline,
+    photos: s.get<boolean>('tracking.show_item_photos') ? await publicItemPhotos(db, o.id, now.getTime()) : [],
     feedback: await feedbackInfo(db, o.id, now),
   };
 }

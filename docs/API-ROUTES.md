@@ -121,6 +121,11 @@
 | POST | `/api/v1/package-items/:id/mark-found` | العثور على كمية كانت مفقودة | staff | `warehouse.move` `warehouse.manage` `exceptions.manage` |
 | GET | `/api/v1/receiving/expected` | بنود الطلبات المنتظر وصولها (بلا تكاليف ولا بيانات عملاء) — بحث برقم الطلب أو تتبع المورد أو اسم المنتج | staff | `warehouse.receive` `warehouse.view_all` |
 | POST | `/api/v1/receiving/receive` | استلام بنود طلبات في المستودع (قبل تعبئتها في كرتونة) | staff | `warehouse.receive` |
+| GET | `/api/v1/order-items/:id/photos` | صور بند طلب (الملتقطة عند الاستلام في مستودع المنشأ) | staff | `orders.view_all` `orders.view_assigned` `warehouse.view` `warehouse.view_all` `warehouse.receive` `warehouse.move` `warehouse.manage` |
+| GET | `/api/v1/orders/:id/item-photos` | صور بضاعة الطلب لكل البنود التي يراها المستخدم | staff | `orders.view_all` `orders.view_assigned` `warehouse.view` `warehouse.view_all` `warehouse.receive` `warehouse.move` `warehouse.manage` |
+| POST | `/api/v1/order-items/:id/photos` | إضافة صور لبند مستلم (تظهر للعميل في التتبع) | staff | `warehouse.receive` `warehouse.manage` |
+| PATCH | `/api/v1/item-photos/:id` | إظهار صورة للعميل أو إخفاؤها عنه | staff | `warehouse.receive` `warehouse.manage` |
+| DELETE | `/api/v1/item-photos/:id` | حذف صورة بند (تختفي عن الموظفين والعميل) | staff | `warehouse.receive` `warehouse.manage` |
 | GET | `/api/v1/receiving/stock` | البضاعة المستلمة بانتظار التعبئة في كرتونة | staff | `warehouse.receive` `warehouse.move` `warehouse.view` `warehouse.view_all` |
 | POST | `/api/v1/receiving/pack` | تعبئة كرتونة من البضاعة المستلمة (من طلب واحد أو عدة طلبات) | staff | `warehouse.receive` `warehouse.move` |
 | POST | `/api/v1/receiving/void` | إلغاء استلام كمية سُجّلت بالخطأ (غير المعبّأ فقط؛ تعود «بانتظار الوصول») | staff | `warehouse.manage` |

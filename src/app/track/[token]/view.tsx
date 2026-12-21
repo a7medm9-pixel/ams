@@ -2,6 +2,7 @@ import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { STAGES, STAGE_INDEX, STAGE_LABEL_AR, type Stage } from '@/lib/order-status';
 import type { PublicOrder } from '@/server/portal';
+import { PhotoGallery, type GalleryGroup } from '../../_portal/photo-gallery';
 import { RefreshButton } from '../../_portal/refresh-button';
 import { SupportButton, type PublicCfg } from '../../_portal/shell';
 
@@ -62,6 +63,13 @@ export function TrackingView({ order: o, cfg }: { order: PublicOrder; cfg: Publi
   else if (o.eta.at) eta = <>حوالي {nb(o.eta.at)}</>;
   else eta = 'سنُعلمك بالموعد التقديري فور توفّره.';
   const updates = o.timeline.filter((t) => t.manual);
+  const photoGroups: GalleryGroup[] = [];
+  for (const p of o.photos ?? []) {
+    const label = o.items[p.itemIndex]?.name ?? `منتج ${p.itemIndex + 1}`;
+    const g = photoGroups.find((x) => x.label === label) ?? (photoGroups.push({ label, photos: [] }), photoGroups[photoGroups.length - 1]);
+    g.photos.push({ url: p.url, takenAt: p.takenAt });
+  }
+  const photoTimes = Object.fromEntries((o.photos ?? []).map((p) => [p.takenAt, when(p.takenAt)]));
 
   return (
     <div className="stack">
@@ -158,6 +166,18 @@ export function TrackingView({ order: o, cfg }: { order: PublicOrder; cfg: Publi
           )}
         </div>
       </section>
+
+      {photoGroups.length > 0 && (
+        <section className="card" aria-labelledby="t-photos">
+          <div className="card-head">
+            <h2 id="t-photos" style={{ fontSize: '1.05rem', margin: 0 }}>صور بضاعتك</h2>
+          </div>
+          <div style={{ padding: '.6rem 1.1rem 1rem' }}>
+            <p className="muted" style={{ fontSize: '.85rem', margin: '0 0 .6rem' }}>صوّرها فريقنا عند استلامها في مستودع الشحن. اضغط على الصورة لتكبيرها.</p>
+            <PhotoGallery groups={photoGroups} when={photoTimes} />
+          </div>
+        </section>
+      )}
 
       {o.feedback?.url && (
         <section className="card" style={{ padding: '1rem 1.1rem' }}>

@@ -102,6 +102,15 @@ export const SETTING_DEFS = [
     schema: z.boolean(),
     description: 'معطّل افتراضياً: الرابط العام يعرض «منتج ١، منتج ٢…» مع الكميات وحالة التسليم فقط، وتظهر الأسماء للعميل في «طلباتي» بعد التحقق برمز الهاتف.',
   }),
+  def({
+    key: 'tracking.show_item_photos',
+    group: 'التتبع والمواعيد',
+    label: 'إظهار صور البضاعة للعميل في صفحة التتبع',
+    type: 'boolean',
+    default: true,
+    schema: z.boolean(),
+    description: 'صور القطع التي يلتقطها المستودع عند الاستلام (الإمارات / الصين). كل صورة مرتبطة ببند طلب واحد فلا يرى العميل إلا بضاعته، ويمكن إخفاء صورة بعينها عن العميل.',
+  }),
   def({ key: 'tracking.show_governorate', group: 'التتبع والمواعيد', label: 'إظهار المحافظة في صفحة التتبع العامة', type: 'boolean', default: false, schema: z.boolean() }),
   def({ key: 'tracking.feedback_link_days', group: 'التتبع والمواعيد', label: 'صلاحية رابط التقييم (أيام)', type: 'number', default: 30, schema: z.number().int().min(1).max(365) }),
 

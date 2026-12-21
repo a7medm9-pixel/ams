@@ -16,11 +16,16 @@ import { assertAttachmentUsable, linkAttachment } from '../files';
 import { withIdempotency } from '../idempotency';
 import { refreshOrdersOfItems } from '../orders/status';
 import { getSetting } from '../settings';
+import { attachItemPhotos } from './item-photos';
 import { assertWarehouseAccess } from './packages';
 
 export interface ItemQty {
   orderItemId: string;
   qty: number;
+}
+/** a received line may come with photos of the items (shown to the customer on the tracking page) */
+export interface ReceiveItemQty extends ItemQty {
+  photoIds?: string[] | null;
 }
 
 function mergeQty(items: ItemQty[]): Map<string, number> {
@@ -135,7 +140,7 @@ export async function expectedItems(ctx: Ctx, f: { q?: string; warehouseId?: str
 // ───────────────────────── receive ─────────────────────────
 export interface ReceiveItemsInput {
   warehouseId: string;
-  items: ItemQty[];
+  items: ReceiveItemQty[];
   supplierTrackingRef?: string | null;
   isDamaged?: boolean;
   damageNotes?: string | null;
@@ -154,6 +159,9 @@ export async function receiveItems(ctx: Ctx, input: ReceiveItemsInput) {
     await assertAttachmentUsable(c, input.photoAttachmentId);
     const touched = new Set<string>();
     const receiptIds: string[] = [];
+    const photosOf = new Map<string, string[]>();
+    for (const it of input.items) if (it.photoIds?.length) photosOf.set(it.orderItemId, [...(photosOf.get(it.orderItemId) ?? []), ...it.photoIds]);
+    let photos = 0;
     for (const [orderItemId, qty] of wanted) {
       const it = (
         await tx.query<{ id: string; name: string; order_id: string; is_customer_owned: boolean; active: number; confirmed: boolean; cancelled: boolean }>(
@@ -204,6 +212,7 @@ export async function receiveItems(ctx: Ctx, input: ReceiveItemsInput) {
         )
       ).rows[0].id;
       receiptIds.push(rid);
+      photos += (await attachItemPhotos(tx, c, { orderItemId, attachmentIds: photosOf.get(orderItemId) ?? [], warehouseId: input.warehouseId, receiptId: rid })).length;
       if (input.isDamaged) {
         await tx.query(`INSERT INTO exceptions(order_id, order_item_id, type, priority, qty, description, opened_by) VALUES ($1,$2,'damage','high',$3,$4,$5)`, [
           it.order_id, orderItemId, qty, input.damageNotes || 'تلف ظاهر عند الاستلام', c.actor!.id,
@@ -213,9 +222,9 @@ export async function receiveItems(ctx: Ctx, input: ReceiveItemsInput) {
     // the photo of the opened parcel belongs to the first order line it showed
     if (input.photoAttachmentId) await linkAttachment(c, input.photoAttachmentId, 'order_items', [...wanted.keys()][0]);
     await syncPurchaseStatus(tx, touched);
-    await audit(c, { action: 'items.receive', entityType: 'warehouses', entityId: input.warehouseId, after: { items: Object.fromEntries(wanted), receiptIds } });
+    await audit(c, { action: 'items.receive', entityType: 'warehouses', entityId: input.warehouseId, after: { items: Object.fromEntries(wanted), receiptIds, photos } });
     await refreshOrdersOfItems(tx, [...wanted.keys()], { actorId: c.actor!.id, now: c.now() });
-    return { receiptIds, units: [...wanted.values()].reduce((a, b) => a + b, 0) };
+    return { receiptIds, units: [...wanted.values()].reduce((a, b) => a + b, 0), photos };
   });
 }
 
@@ -234,6 +243,8 @@ export interface StockRow {
   isDamaged: boolean;
   trackingRefs: string | null;
   receivedAt: Date;
+  /** photos of this line (taken at receiving or added later) */
+  photos: number;
 }
 
 export async function listStock(ctx: Ctx, f: { warehouseId?: string | null; q?: string; orderId?: string } = {}): Promise<StockRow[]> {
@@ -250,7 +261,8 @@ export async function listStock(ctx: Ctx, f: { warehouseId?: string | null; q?: 
     await reader(ctx).query<any>(
       `SELECT r.order_item_id, oi.name, o.id AS order_id, o.ref AS order_ref, (o.cancelled_at IS NOT NULL) AS order_cancelled, o.shipping_method, o.delivery_governorate,
               r.warehouse_id, wh.name AS warehouse_name, SUM(r.qty - r.qty_packed - r.qty_voided)::int AS qty, bool_or(r.is_damaged) AS is_damaged,
-              string_agg(DISTINCT r.supplier_tracking_ref, ', ') AS tracking_refs, MIN(r.received_at) AS received_at, MIN(oi.position) AS position
+              string_agg(DISTINCT r.supplier_tracking_ref, ', ') AS tracking_refs, MIN(r.received_at) AS received_at, MIN(oi.position) AS position,
+              (SELECT count(*) FROM item_photos ip WHERE ip.order_item_id = r.order_item_id AND ip.removed_at IS NULL)::int AS photos
          FROM item_receipts r JOIN order_items oi ON oi.id = r.order_item_id JOIN orders o ON o.id = oi.order_id JOIN warehouses wh ON wh.id = r.warehouse_id
          ${w.sql}
         GROUP BY r.order_item_id, oi.name, o.id, o.ref, o.cancelled_at, o.shipping_method, o.delivery_governorate, r.warehouse_id, wh.name
@@ -262,7 +274,7 @@ export async function listStock(ctx: Ctx, f: { warehouseId?: string | null; q?: 
   return rows.map((r) => ({
     orderItemId: r.order_item_id, name: r.name, orderId: r.order_id, orderRef: r.order_ref, orderCancelled: r.order_cancelled, shippingMethod: r.shipping_method,
     governorate: r.delivery_governorate, warehouseId: r.warehouse_id, warehouseName: r.warehouse_name, qty: r.qty, isDamaged: r.is_damaged, trackingRefs: r.tracking_refs,
-    receivedAt: r.received_at,
+    receivedAt: r.received_at, photos: r.photos,
   }));
 }
 

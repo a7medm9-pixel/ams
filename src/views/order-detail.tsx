@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { useMemo, useState, type ReactNode } from 'react';
 import { api, downloadUrl, newKey } from '@/ui/api';
 import { AttachmentField, AttachmentLink, AttachmentList, type UploadedFile } from '@/ui/attachments';
+import { OrderPhotos } from '@/ui/item-photos';
 import { FormModal, type FieldDef } from '@/ui/forms';
 import { fmtDate, fmtDateTime, fmtNum, fmtPct, normalizeNumberInput } from '@/ui/format';
 import { useApi, useDisclosure } from '@/ui/hooks';
@@ -273,6 +274,8 @@ export function OrderDetailView({ id }: { id: string }) {
               </table>
             </div>
           </Card>
+
+          {!o.isDraft && <OrderPhotos orderId={o.id} />}
 
           <Tabs<Tab>
             label="تفاصيل الطلب"

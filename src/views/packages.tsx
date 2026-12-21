@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { api, errMessage, newKey } from '@/ui/api';
 import { AttachmentField, AttachmentList, type UploadedFile } from '@/ui/attachments';
+import { ItemPhotosDialog, PendingPhotos, PhotoButtons } from '@/ui/item-photos';
 import { FormModal, NumberInput, TextInput, useMutation, type FieldDef } from '@/ui/forms';
 import { fmtDate, fmtDateTime, fmtNum, normalizeNumberInput } from '@/ui/format';
 import { useApi, useDebounced, useDisclosure, useUrlParams } from '@/ui/hooks';
@@ -260,7 +261,7 @@ interface ExpectedItem {
 }
 interface StockRow {
   orderItemId: string; name: string; orderId: string; orderRef: string; orderCancelled: boolean; shippingMethod: string; governorate: string | null;
-  warehouseId: string; warehouseName: string; qty: number; isDamaged: boolean; trackingRefs: string | null; receivedAt: string;
+  warehouseId: string; warehouseName: string; qty: number; isDamaged: boolean; trackingRefs: string | null; receivedAt: string; photos: number;
 }
 
 /** Origin/transit warehouses this person may work in. */
@@ -303,6 +304,8 @@ function ReceiveTab({ onReceived }: { onReceived: () => void }) {
   const [notes, setNotes] = useState('');
   const [busy, setBusy] = useState(false);
   const [idem, setIdem] = useState(() => newKey('rcv'));
+  const [photos, setPhotos] = useState<Record<string, UploadedFile[]>>({});
+  const [photoRow, setPhotoRow] = useState<ExpectedItem | null>(null);
   const camera = useDisclosure();
   const rows = data ?? [];
   const chosen = rows.filter((r) => sel.has(r.orderItemId));
@@ -321,14 +324,16 @@ function ReceiveTab({ onReceived }: { onReceived: () => void }) {
       await api.post(
         '/receiving/receive',
         {
-          warehouseId: whId, items: chosen.map((r) => ({ orderItemId: r.orderItemId, qty: parseInt(q(r)) })),
+          warehouseId: whId, items: chosen.map((r) => ({ orderItemId: r.orderItemId, qty: parseInt(q(r)), photoIds: (photos[r.orderItemId] ?? []).map((f) => f.id) })),
           supplierTrackingRef: looksLikeTracking ? dq : null, isDamaged: damaged, damageNotes: damaged ? notes || null : null, notes: !damaged && notes ? notes : null,
         },
         { idem },
       );
-      toast.ok(`تم استلام ${fmtNum(units)} قطعة. تجدها في «بانتظار التعبئة».`);
+      const nPhotos = chosen.reduce((a, r) => a + (photos[r.orderItemId]?.length ?? 0), 0);
+      toast.ok(`تم استلام ${fmtNum(units)} قطعة${nPhotos ? ` مع ${fmtNum(nPhotos)} صورة تظهر للعميل في التتبع` : ''}. تجدها في «بانتظار التعبئة».`);
       setSel(new Set());
       setQty({});
+      setPhotos((p) => Object.fromEntries(Object.entries(p).filter(([k]) => !chosen.some((r) => r.orderItemId === k))));
       setDamaged(false);
       setNotes('');
       setSearch('');
@@ -365,7 +370,7 @@ function ReceiveTab({ onReceived }: { onReceived: () => void }) {
             <thead>
               <tr>
                 <th style={{ width: 36 }}><input type="checkbox" aria-label="تحديد الكل" checked={allSelected} onChange={() => setSel(allSelected ? new Set() : new Set(rows.map((r) => r.orderItemId)))} /></th>
-                <th>البند</th><th>الطلب</th><th className="end">المنتظر</th><th style={{ width: 110 }}>وصل</th><th>المورد / التتبع</th>
+                <th>البند</th><th>الطلب</th><th className="end">المنتظر</th><th style={{ width: 110 }}>وصل</th><th>صور</th><th>المورد / التتبع</th>
               </tr>
             </thead>
             <tbody>
@@ -391,6 +396,11 @@ function ReceiveTab({ onReceived }: { onReceived: () => void }) {
                       }}
                     />
                   </td>
+                  <td data-label="صور">
+                    <button type="button" className="btn btn-sm" onClick={() => setPhotoRow(r)} aria-label={`صور ${r.name}`}>
+                      <Icon name="camera" size={14} /> {photos[r.orderItemId]?.length ? fmtNum(photos[r.orderItemId].length) : 'إضافة'}
+                    </button>
+                  </td>
                   <td data-label="المورد" className="small">
                     {r.supplierNames ?? '—'}
                     {r.trackingRefs && <div className="ltr muted">{r.trackingRefs}</div>}
@@ -414,6 +424,26 @@ function ReceiveTab({ onReceived }: { onReceived: () => void }) {
         </div>
       )}
       <CameraScanDialog open={camera.isOpen} onClose={camera.close} onCode={(c) => { camera.close(); setSearch(c); }} />
+      {photoRow && (
+        <Modal
+          open
+          onClose={() => setPhotoRow(null)}
+          title={`صور «${photoRow.name}» — ${photoRow.orderRef}`}
+          footer={<button type="button" className="btn btn-primary" onClick={() => setPhotoRow(null)}>تم</button>}
+        >
+          <div className="stack-sm">
+            <div className="muted small">صوّر القطع بعد فتح الطرد. تُحفظ الصور مع الاستلام وتظهر للعميل في صفحة تتبع طلبه (لهذا البند فقط).</div>
+            <PhotoButtons
+              onUploaded={(f) => {
+                setPhotos((p) => ({ ...p, [photoRow.orderItemId]: [...(p[photoRow.orderItemId] ?? []), ...f].slice(0, 10) }));
+                if (!sel.has(photoRow.orderItemId)) setSel((p) => toggleIn(p, photoRow.orderItemId));
+              }}
+              disabled={(photos[photoRow.orderItemId]?.length ?? 0) >= 10}
+            />
+            <PendingPhotos value={photos[photoRow.orderItemId] ?? []} onChange={(v) => setPhotos((p) => ({ ...p, [photoRow.orderItemId]: v }))} />
+          </div>
+        </Modal>
+      )}
     </Card>
   );
 }
@@ -430,6 +460,7 @@ function StockTab({ onPacked, onOpenCarton }: { onPacked: () => void; onOpenCart
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [qty, setQty] = useState<Record<string, string>>({});
   const packDlg = useDisclosure();
+  const [photoRow, setPhotoRow] = useState<StockRow | null>(null);
   const key = (r: StockRow) => `${r.orderItemId}|${r.warehouseId}`;
   const rows = useMemo(() => [...(data ?? [])].sort((a, b) => a.orderRef.localeCompare(b.orderRef)), [data]);
   const chosen = rows.filter((r) => sel.has(key(r)));
@@ -473,7 +504,7 @@ function StockTab({ onPacked, onOpenCarton }: { onPacked: () => void; onOpenCart
             <thead>
               <tr>
                 <th style={{ width: 36 }}><input type="checkbox" aria-label="تحديد الكل" checked={allSelected} onChange={() => setSel(allSelected ? new Set() : new Set(rows.map(key)))} /></th>
-                <th>البند</th><th>الطلب</th><th className="end">المتوفر</th><th style={{ width: 110 }}>في الكرتونة</th><th>الشحن</th><th>استُلم</th><th />
+                <th>البند</th><th>الطلب</th><th className="end">المتوفر</th><th style={{ width: 110 }}>في الكرتونة</th><th>الشحن</th><th>استُلم</th><th>صور</th><th />
               </tr>
             </thead>
             <tbody>
@@ -503,6 +534,11 @@ function StockTab({ onPacked, onOpenCarton }: { onPacked: () => void; onOpenCart
                   </td>
                   <td data-label="الشحن">{label(SHIPPING_METHOD, r.shippingMethod)}</td>
                   <td data-label="استُلم" className="num">{fmtDate(r.receivedAt)}</td>
+                  <td data-label="صور">
+                    <button type="button" className="btn btn-sm" onClick={() => setPhotoRow(r)} aria-label={`صور ${r.name}`}>
+                      <Icon name="camera" size={14} /> {r.photos ? fmtNum(r.photos) : canPack ? 'إضافة' : '—'}
+                    </button>
+                  </td>
                   <td>
                     {s.can('warehouse.manage') && (
                       <button
@@ -533,6 +569,15 @@ function StockTab({ onPacked, onOpenCarton }: { onPacked: () => void; onOpenCart
             </tbody>
           </table>
         </div>
+      )}
+      {photoRow && (
+        <ItemPhotosDialog
+          orderItemId={photoRow.orderItemId}
+          title={`صور «${photoRow.name}» — ${photoRow.orderRef}`}
+          canAdd={s.canAny('warehouse.receive', 'warehouse.manage')}
+          onClose={() => setPhotoRow(null)}
+          onChanged={reload}
+        />
       )}
       {packDlg.isOpen && (
         <PackDialog

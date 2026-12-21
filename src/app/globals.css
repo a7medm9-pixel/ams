@@ -563,3 +563,12 @@ pre.json { background: #0f1b2b; color: #d7e3f4; padding: .8rem; border-radius: 1
 .form-ok { background: var(--green-soft); color: var(--green-ink); border: 1px solid #bde3d1; padding: .65rem .9rem; border-radius: 10px; font-weight: 600; font-size: .9rem; }
 .timeline li.partial::after { background: var(--green-soft); border-color: var(--green); }
 .timeline li.partial::before { background: var(--line-2); }
+
+/* photos of received items (warehouse screens, order page, customer tracking page) */
+.photo-grid { list-style: none; margin: .5rem 0 0; padding: 0; display: grid; gap: .5rem; grid-template-columns: repeat(auto-fill, minmax(5.5rem, 1fr)); }
+.photo-grid li { position: relative; display: flex; flex-direction: column; gap: .3rem; min-width: 0; }
+.photo-grid img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); display: block; }
+.photo-grid-lg { grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); gap: .75rem; }
+.photo-grid li.is-hidden img { opacity: .45; }
+.photo-cap { display: flex; flex-direction: column; gap: .2rem; min-width: 0; }
+.photo-x { position: absolute; top: .25rem; inset-inline-end: .25rem; width: 1.6rem; height: 1.6rem; border-radius: 999px; border: 0; display: grid; place-items: center; background: rgba(0, 0, 0, .6); color: #fff; cursor: pointer; }

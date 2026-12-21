@@ -4,6 +4,7 @@ import {
   cancelPackage, confirmLoss, expectedReceipts, findPackage, getPackage, inventoryMovements, listPackages, listWarehouses, markFound, matchPackage, PACKAGE_STATUS_AR,
   receivePackage, saveWarehouse, transitionPackages, updatePackage, warehouseSummary, type PackageStatus,
 } from '../../logistics/packages';
+import { addItemPhotos, listItemPhotos, removeItemPhoto, setItemPhotoVisibility } from '../../logistics/item-photos';
 import { expectedItems, listStock, packCarton, receiveItems, unpackCarton, voidStock } from '../../logistics/receipts';
 import { Binary, route, type AnyRoute } from '../core';
 import { body, country, day, id, idempotencyKey, money, note, pageQuery, qBool, query, reason, shippingMethod, str, version } from '../schema';
@@ -140,11 +141,34 @@ export const warehouseRoutes: AnyRoute[] = [
   route({
     method: 'POST', path: '/receiving/receive', tag: 'warehouse', summary: 'استلام بنود طلبات في المستودع (قبل تعبئتها في كرتونة)', auth: 'staff', perm: ['warehouse.receive'], success: 201, idempotent: true,
     input: body({
-      warehouseId: id, items: z.array(z.strictObject({ orderItemId: id, qty: z.number().int().min(1) })).min(1).max(200),
+      warehouseId: id, items: z.array(z.strictObject({ orderItemId: id, qty: z.number().int().min(1), photoIds: z.array(id).max(10).nullable().optional() })).min(1).max(200),
       supplierTrackingRef: str(120).nullable().optional(), isDamaged: z.boolean().optional(), damageNotes: str(1000).nullable().optional(), notes: note.nullable().optional(),
       photoAttachmentId: id.nullable().optional(), idempotencyKey: idempotencyKey.nullable().optional(),
     }),
     handler: async ({ ctx, input }) => receiveItems(ctx, input),
+  }),
+  // ── photos of received items (shown to the customer on the tracking page) ──
+  route({
+    method: 'GET', path: '/order-items/:id/photos', tag: 'warehouse', summary: 'صور بند طلب (الملتقطة عند الاستلام في مستودع المنشأ)', auth: 'staff',
+    perm: ['orders.view_all', 'orders.view_assigned', 'warehouse.view', 'warehouse.view_all', 'warehouse.receive', 'warehouse.move', 'warehouse.manage'],
+    input: query({ id }), handler: async ({ ctx, input }) => listItemPhotos(ctx, { orderItemId: input.id }),
+  }),
+  route({
+    method: 'GET', path: '/orders/:id/item-photos', tag: 'warehouse', summary: 'صور بضاعة الطلب لكل البنود التي يراها المستخدم', auth: 'staff',
+    perm: ['orders.view_all', 'orders.view_assigned', 'warehouse.view', 'warehouse.view_all', 'warehouse.receive', 'warehouse.move', 'warehouse.manage'],
+    input: query({ id }), handler: async ({ ctx, input }) => listItemPhotos(ctx, { orderId: input.id }),
+  }),
+  route({
+    method: 'POST', path: '/order-items/:id/photos', tag: 'warehouse', summary: 'إضافة صور لبند مستلم (تظهر للعميل في التتبع)', auth: 'staff', perm: ['warehouse.receive', 'warehouse.manage'], success: 201,
+    input: body({ id, attachmentIds: z.array(id).min(1).max(10) }), handler: async ({ ctx, input }) => addItemPhotos(ctx, input.id, input),
+  }),
+  route({
+    method: 'PATCH', path: '/item-photos/:id', tag: 'warehouse', summary: 'إظهار صورة للعميل أو إخفاؤها عنه', auth: 'staff', perm: ['warehouse.receive', 'warehouse.manage'],
+    input: body({ id, customerVisible: z.boolean() }), handler: async ({ ctx, input }) => setItemPhotoVisibility(ctx, input.id, input.customerVisible),
+  }),
+  route({
+    method: 'DELETE', path: '/item-photos/:id', tag: 'warehouse', summary: 'حذف صورة بند (تختفي عن الموظفين والعميل)', auth: 'staff', perm: ['warehouse.receive', 'warehouse.manage'],
+    input: body({ id }), handler: async ({ ctx, input }) => removeItemPhoto(ctx, input.id),
   }),
   route({
     method: 'GET', path: '/receiving/stock', tag: 'warehouse', summary: 'البضاعة المستلمة بانتظار التعبئة في كرتونة', auth: 'staff', perm: ['warehouse.receive', 'warehouse.move', 'warehouse.view', 'warehouse.view_all'],
