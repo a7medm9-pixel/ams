@@ -536,6 +536,7 @@ interface SystemStatusT {
     last: { at: string; ok: boolean; file?: string; bytes?: number; verified?: boolean | null; error?: string } | null;
   };
   security: { trustProxy: boolean; production: boolean; cronHook: boolean };
+  storage: { mode: 'disk' | 'object'; bucket: string | null; host: string | null; ok: boolean; error: string | null };
   warnings: string[];
 }
 
@@ -585,6 +586,14 @@ export function SystemTab() {
               ['قاعدة البيانات', d.database === 'pg' ? 'PostgreSQL' : 'PGlite المدمجة (للتطوير والتجربة فقط)'],
               ['آخر تقييم لقواعد المهام', d.taskRulesLastRunAt ? fmtDateTime(d.taskRulesLastRunAt) : 'لم يُجرَ بعد'],
               ['طابور رسائل الإرسال التلقائي', d.queue.waiting ? `${fmtNum(d.queue.waiting)} رسالة (الأقدم ${fmtDateTime(d.queue.oldestAt)})` : 'فارغ'],
+              [
+                'تخزين الملفات والصور',
+                d.storage.mode === 'object'
+                  ? d.storage.ok
+                    ? <span key="s">سحابي دائم <Badge tone="green" plain>يعمل</Badge> <span className="ltr small muted">{d.storage.bucket}</span></span>
+                    : <span key="s">سحابي <Badge tone="red" plain>لا يعمل</Badge></span>
+                  : 'قرص الخادم',
+              ],
               ['واتساب', d.whatsapp.mode === 'cloud_api' ? 'واجهة WhatsApp Cloud API مهيّأة' : 'روابط يدوية (wa.me) — الإرسال التلقائي غير مهيّأ'],
               ['عنوان IP في السجلات', d.security.trustProxy ? 'يُسجَّل (TRUST_PROXY)' : 'لا يُسجَّل (TRUST_PROXY غير مفعّل)'],
               ['خطاف المجدوِل الخارجي', d.security.cronHook ? 'مفعّل (CRON_SECRET)' : 'غير مفعّل'],

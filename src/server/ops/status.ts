@@ -5,6 +5,7 @@ import { APP_VERSION } from '@/lib/version';
 import { backupConfigFromEnv } from './backup-job';
 import { readBackupStatus, type BackupStatus } from './backup';
 import { getWhatsAppProvider } from './notifications';
+import { storageStatus, type StorageStatus } from '../storage';
 
 export interface SystemStatus {
   version: string;
@@ -22,6 +23,8 @@ export interface SystemStatus {
     last: BackupStatus | null;
   };
   security: { trustProxy: boolean; production: boolean; cronHook: boolean };
+  /** where uploaded files are kept (object storage such as Cloudflare R2, or the server's disk) */
+  storage: StorageStatus;
   /** plain-language things an administrator should fix (empty = nothing to report) */
   warnings: string[];
 }
@@ -34,7 +37,10 @@ export async function getSystemStatus(db: Db, now = new Date()): Promise<SystemS
   const provider = getWhatsAppProvider();
   const restoreTestAvailable = db.driver === 'pglite' || !!bk.scratchUrl;
 
+  const storage = await storageStatus();
   const warnings: string[] = [];
+  if (storage.mode === 'object' && !storage.ok) warnings.push(`تخزين الملفات السحابي لا يعمل: ${storage.error ?? 'سبب غير معروف'}. تحقق من مفاتيح S3_* واسم الحاوية — رفع الصور والإيصالات سيفشل حتى يُصلَح.`);
+  if (storage.mode === 'disk' && config.isProd) warnings.push('الملفات المرفوعة (الصور والإيصالات) محفوظة على قرص الخادم. على استضافة بلا قرص دائم تُحذف عند إعادة التشغيل — اضبط تخزيناً سحابياً (S3_ENDPOINT وS3_ACCESS_KEY_ID وS3_SECRET_ACCESS_KEY).');
   if (!bk.passphrase) warnings.push('النسخ الاحتياطي المشفّر غير مفعّل: اضبط مفتاح التشفير BACKUP_ENCRYPTION_KEY وشغّل عامل الخلفية.');
   else {
     if (!last) warnings.push('لم تُنفَّذ أي نسخة احتياطية بعد. تأكد أن عامل الخلفية يعمل أو شغّل أمر النسخ يدوياً.');
@@ -56,6 +62,7 @@ export async function getSystemStatus(db: Db, now = new Date()): Promise<SystemS
     whatsapp: { mode: provider.configured() ? 'cloud_api' : 'manual_links', providerConfigured: provider.configured() },
     backup: { configured: !!bk.passphrase, intervalHours: bk.intervalHours, retentionDays: bk.retentionDays, restoreTestAvailable, last },
     security: { trustProxy: config.trustProxy, production: config.isProd, cronHook: !!config.cronSecret },
+    storage,
     warnings,
   };
 }

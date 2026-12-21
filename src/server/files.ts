@@ -1,7 +1,6 @@
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { config } from './env';
+import { fileStore } from './storage';
 import { safeEqual, sha256Hex, signValue } from './crypto';
 import { assertCan, can, reader, type Ctx } from './ctx';
 import type { Queryable } from './db';
@@ -43,7 +42,6 @@ export interface AttachmentRow {
 }
 
 const safeName = (n: string) => n.replace(/[\\/\0\r\n"]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 150) || 'file';
-const root = () => path.resolve(config.storageDir);
 
 export async function saveAttachment(
   ctx: Ctx,
@@ -65,9 +63,8 @@ export async function saveAttachment(
   const sha = sha256Hex(input.data);
   const id = randomUUID();
   const key = `${new Date().getUTCFullYear()}/${id}.${t.ext}`; // server-generated name: no path traversal, no client control
-  const full = path.join(root(), key);
-  await fs.mkdir(path.dirname(full), { recursive: true });
-  await fs.writeFile(full, input.data, { flag: 'wx', mode: 0o600 });
+  const store = fileStore();
+  await store.put(key, input.data, t.mime);
   try {
     await inTx(ctx, async (tx) => {
       await tx.query(
@@ -77,7 +74,7 @@ export async function saveAttachment(
       );
     });
   } catch (e) {
-    await fs.rm(full, { force: true });
+    await store.del(key).catch(() => undefined);
     throw e;
   }
   return { id, mime: t.mime, size: input.data.length, name: safeName(input.name), kind };
@@ -187,11 +184,8 @@ export async function getAttachmentMeta(ctx: Ctx, id: string): Promise<Attachmen
 
 export async function readAttachment(ctx: Ctx, id: string) {
   const a = await getAttachmentMeta(ctx, id);
-  const full = path.join(root(), a.storage_key);
-  if (!full.startsWith(root() + path.sep)) throw notFound('الملف');
-  const data = await fs.readFile(full).catch(() => {
-    throw notFound('الملف');
-  });
+  const data = await fileStore().get(a.storage_key);
+  if (!data) throw notFound('الملف');
   return { meta: a, data };
 }
 
@@ -212,9 +206,9 @@ export async function readAttachmentBySignature(id: string, exp: string | null, 
   if (!verifyAttachmentSignature(id, exp, sig)) throw notFound('الملف');
   const a = (await db.query<AttachmentRow>('SELECT * FROM attachments WHERE id = $1 AND deleted_at IS NULL', [id])).rows[0];
   if (!a) throw notFound('الملف');
-  const full = path.join(root(), a.storage_key);
-  if (!full.startsWith(root() + path.sep)) throw notFound('الملف');
-  return { meta: a, data: await fs.readFile(full) };
+  const data = await fileStore().get(a.storage_key);
+  if (!data) throw notFound('الملف');
+  return { meta: a, data };
 }
 
 export async function deleteAttachment(ctx: Ctx, id: string) {
