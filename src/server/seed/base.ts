@@ -1,17 +1,17 @@
 import type { Queryable } from '../db';
 import { ALL_PERMISSION_KEYS, PERMISSIONS, ROLE_PRESETS } from '../rbac/catalog';
-import { REFERENCE_TIERS } from '../finance/commission';
+import { DEFAULT_TIERS } from '../finance/commission';
 
 /** Default expense categories (editable from the admin UI). suggested_owner only pre-fills the form — the user decides. */
-export const EXPENSE_CATEGORIES: { key: string; name: string; owner: 'order' | 'shipment' | 'general' }[] = [
-  { key: 'intl_shipping', name: 'شحن دولي', owner: 'shipment' },
-  { key: 'customs', name: 'جمارك وتخليص', owner: 'shipment' },
+export const EXPENSE_CATEGORIES: { key: string; name: string; owner: 'order' | 'shipment' | 'general'; /** deducted from the commission basis of China orders */ deduct?: boolean }[] = [
+  { key: 'intl_shipping', name: 'شحن دولي', owner: 'shipment', deduct: true },
+  { key: 'customs', name: 'جمارك وتخليص', owner: 'shipment', deduct: true },
   { key: 'origin_handling', name: 'مناولة وتحميل في بلد المنشأ', owner: 'shipment' },
   { key: 'packaging', name: 'تغليف وتعبئة', owner: 'shipment' },
-  { key: 'domestic_shipping', name: 'شحن محلي من المورد إلى المستودع', owner: 'order' },
+  { key: 'domestic_shipping', name: 'شحن محلي من المورد إلى المستودع', owner: 'order', deduct: true },
   { key: 'supplier_fees', name: 'رسوم المورد/المنصة', owner: 'order' },
   { key: 'transfer_fees', name: 'عمولات تحويل وصرف', owner: 'order' },
-  { key: 'local_delivery', name: 'أجور توصيل محلي', owner: 'order' },
+  { key: 'local_delivery', name: 'أجور توصيل محلي', owner: 'order', deduct: true },
   { key: 'goods_loss', name: 'خسارة بضاعة (فقدان/تلف)', owner: 'order' },
   { key: 'storage', name: 'تخزين', owner: 'shipment' },
   { key: 'salaries', name: 'رواتب', owner: 'general' },
@@ -96,8 +96,8 @@ export async function seedBase(q: Queryable) {
   let i = 0;
   for (const c of EXPENSE_CATEGORIES) {
     await q.query(
-      `INSERT INTO expense_categories(key, name_ar, suggested_owner, sort) VALUES ($1,$2,$3,$4) ON CONFLICT (key) DO NOTHING`,
-      [c.key, c.name, c.owner, i++],
+      `INSERT INTO expense_categories(key, name_ar, suggested_owner, sort, deduct_from_commission) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (key) DO NOTHING`,
+      [c.key, c.name, c.owner, i++, !!c.deduct],
     );
   }
   for (const t of TASK_RULES) {
@@ -122,12 +122,12 @@ export async function seedBase(q: Queryable) {
   const hasPolicy = (await q.query('SELECT 1 FROM commission_policies LIMIT 1')).rowCount > 0;
   if (!hasPolicy) {
     await q.query(
-      `INSERT INTO commission_policies(name, effective_from, calc_method, eligibility, tiers, status, notes)
-       VALUES ($1, CURRENT_DATE, 'whole', 'delivered', $2::jsonb, 'draft', $3)`,
+      `INSERT INTO commission_policies(name, effective_from, calc_method, eligibility, tiers, status, notes, deduct_cn_costs)
+       VALUES ($1, CURRENT_DATE, 'whole', 'delivered', $2::jsonb, 'draft', $3, true)`,
       [
         'سياسة العمولة المرجعية',
-        JSON.stringify(REFERENCE_TIERS),
-        'النسب المرجعية الواردة في وثيقة المواصفات (15% / 18% / 21% / 24% بحدود «أكثر من»). تبدأ مسودة وتحتاج اعتماد الإدارة قبل احتساب كشف نهائي منها؛ أي احتساب قبل الاعتماد يُوسَم «تقديري — غير معتمد».',
+        JSON.stringify(DEFAULT_TIERS),
+        'نسبة موحّدة 20% لكل الشرائح، وتُخصم تكاليف الشحن والجمارك والتوصيل لطلبات مستودع الصين. تبدأ مسودة وتحتاج اعتماد الإدارة قبل احتساب كشف نهائي منها؛ أي احتساب قبل الاعتماد يُوسَم «تقديري — غير معتمد».',
       ],
     );
   }

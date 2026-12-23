@@ -6,7 +6,8 @@ import { assertCan, audit, can, inTx, reader, type Ctx } from '../ctx';
 import { bump, contains, fxAt, lockRow, nextRef, orderBy, pageOf, paged, requireFx, Where, type PageInput } from '../common';
 import { config } from '../env';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../errors';
-import { loadOrderFinance, loadOrderProfit } from '../finance/loaders';
+import { commissionBase, policyOfMonthOf } from '../finance/commissions';
+import { loadCommissionCosts, loadOrderFinance, loadOrderProfit } from '../finance/loaders';
 import { assertAttachmentUsable, linkAttachment } from '../files';
 import { createCustomer, type CustomerInput } from '../customers/service';
 import { getSetting, loadSettings } from '../settings';
@@ -94,6 +95,22 @@ export interface CreateOrderInput {
   legacyRef?: string | null;
 }
 
+/** Warehouses goods are shipped from. The choice decides how the sales commission is computed (see finance/commissions.ts). */
+export const SHIP_FROM = ['AE', 'CN'] as const;
+const assertShipFrom = (country: string | null | undefined) => {
+  if (!country) throw badRequest('SHIP_FROM_REQUIRED', 'اختر المستودع الذي ستُشحن منه البضاعة: الإمارات أو الصين');
+  if (!(SHIP_FROM as readonly string[]).includes(country)) throw badRequest('INVALID_SHIP_FROM', 'مستودع الشحن يجب أن يكون الإمارات أو الصين');
+};
+/** The purchase price is written by the sales employee on every item, except for goods the customer bought himself (shipping only). */
+function assertSitePrice(sitePrice: string | number | null | undefined, serviceType: string, name: string) {
+  if (serviceType === 'shipping_only') return;
+  if (sitePrice == null || sitePrice === '' || !D(sitePrice).gt(0)) throw badRequest('SITE_PRICE_REQUIRED', `سعر الشراء مطلوب للمنتج «${name}»`);
+}
+async function assertItemsPriced(q: Queryable, orderId: string) {
+  const missing = (await q.query<{ name: string }>('SELECT name FROM order_items WHERE order_id = $1 AND NOT is_customer_owned AND site_unit_price IS NULL ORDER BY position LIMIT 1', [orderId])).rows[0];
+  if (missing) assertSitePrice(null, 'retail', missing.name);
+}
+
 function validateItem(i: ItemInputDto, serviceType: string) {
   if (!i.name?.trim()) throw badRequest('ITEM_NAME_REQUIRED', 'اسم المنتج مطلوب');
   if (!Number.isInteger(i.qty) || i.qty <= 0) throw badRequest('INVALID_QTY', 'الكمية يجب أن تكون عدداً صحيحاً موجباً');
@@ -122,11 +139,16 @@ async function resolveBuyFields(ctx: Ctx, i: ItemInputDto) {
   return { unit: D(i.buyUnitPrice).toString(), ccy, fx };
 }
 
-export async function createOrder(ctx: Ctx, input: CreateOrderInput) {
+/** `imported`: records of the previous system may lack the warehouse and the purchase prices; nobody else may leave them out. */
+export async function createOrder(ctx: Ctx, input: CreateOrderInput, opts: { imported?: boolean } = {}) {
   assertCan(ctx, 'orders.create');
   const actor = ctx.actor!;
   if (!input.items?.length) throw badRequest('ITEMS_REQUIRED', 'أضف منتجاً واحداً على الأقل');
   for (const i of input.items) validateItem(i, input.serviceType);
+  if (!opts.imported) {
+    assertShipFrom(input.purchaseCountry);
+    for (const i of input.items) assertSitePrice(i.sitePrice, input.serviceType, i.name.trim());
+  }
   const s = await loadSettings(reader(ctx));
   const currency = input.currency ?? 'USD';
   if (!s.get<string[]>('finance.currencies').includes(currency)) throw badRequest('CURRENCY_DISABLED', `العملة ${currency} غير مفعّلة`);
@@ -196,6 +218,10 @@ export async function submitOrder(ctx: Ctx, id: string, expectedVersion?: number
     if (!o.is_draft) throw conflict('NOT_DRAFT', 'الطلب ليس مسودة');
     const n = (await tx.query<{ n: number }>('SELECT count(*)::int AS n FROM order_items WHERE order_id = $1', [id])).rows[0].n;
     if (!n) throw badRequest('ITEMS_REQUIRED', 'أضف منتجاً واحداً على الأقل');
+    if (!o.legacy_ref) {
+      assertShipFrom(o.purchase_country);
+      if (o.service_type !== 'shipping_only') await assertItemsPriced(tx, id);
+    }
     await tx.query('UPDATE orders SET is_draft = false, version = version + 1 WHERE id = $1', [id]);
     return refreshOrder(tx, id, { actorId: c.actor!.id, now: c.now() });
   });
@@ -310,6 +336,8 @@ export async function getOrder(ctx: Ctx, id: string) {
   // the money engine also runs for people who may see costs but not selling prices (purchasing): each field is released by its own permission below
   const fin = prices || costs || profitPerm ? (await loadOrderFinance(q, [id])).get(id)! : null;
   const detail = costs || profitPerm ? await loadOrderProfit(q, id, fin ?? undefined) : null;
+  const commissionPolicy = prices ? await policyOfMonthOf(q, o.delivered_at ?? ctx.now()) : null;
+  const commissionCosts = commissionPolicy?.policy.deduct_cn_costs ? (await loadCommissionCosts(q, [id])).get(id) : undefined;
   const moneyItems = new Map((fin?.money.items ?? []).map((m) => [m.itemId, m]));
   const phoneOk = can(a, 'customers.view');
   return {
@@ -345,7 +373,10 @@ export async function getOrder(ctx: Ctx, id: string) {
           // gross profit = sell − purchase: it reveals the selling price, so it needs prices too (unless the role is explicitly allowed to see profit)
           grossProfitUsd: (costs && prices) || profitPerm ? dec(fin.money.grossProfitUsd) : null,
           // the employee's own figure (sell − the website prices he entered): it reveals nothing beyond the prices he may already see
-          commissionGpUsd: prices ? dec(fin.money.commissionGpUsd) : null,
+          // China warehouse: the order's own shipping/customs/delivery expenses are deducted first, exactly as in the monthly statement
+          commissionGpUsd: prices ? dec(commissionBase(fin, commissionCosts)) : null,
+          commissionBeforeCostsUsd: prices ? dec(fin.money.commissionGpUsd) : null,
+          commissionCosts: prices && commissionCosts ? { totalUsd: dec(commissionCosts.totalUsd), pending: commissionCosts.pending, shared: commissionCosts.sharedShipmentCost } : null,
           itemsWithoutSitePrice: prices ? fin.money.itemsWithoutSitePrice : null,
           netProfitBeforeCommissionUsd: profitPerm ? dec(detail?.profit.netProfitBeforeCommissionUsd) : null,
           profitUnavailableReason: profitPerm ? detail?.profit.unavailableReason ?? null : null,
@@ -411,7 +442,13 @@ export async function updateOrder(ctx: Ctx, id: string, patch: UpdateOrderInput,
     };
     const s = await loadSettings(tx);
     if (patch.source !== undefined) set('source', patch.source);
-    if (patch.purchaseCountry !== undefined) set('purchase_country', patch.purchaseCountry);
+    if (patch.purchaseCountry !== undefined && patch.purchaseCountry !== o.purchase_country) {
+      // it decides how the commission is computed: after confirmation only an approver may change it, and the change is audited
+      if (o.confirmed_at && !can(c.actor, 'orders.approve_adjustment')) throw forbidden('تغيير مستودع الشحن بعد تأكيد الطلب يتطلب صلاحية الاعتماد');
+      assertShipFrom(patch.purchaseCountry);
+      set('purchase_country', patch.purchaseCountry);
+      if (o.confirmed_at) await audit(c, { action: 'order.ship_from', entityType: 'orders', entityId: id, before: { purchaseCountry: o.purchase_country }, after: { purchaseCountry: patch.purchaseCountry } });
+    }
     if (patch.destinationCountry !== undefined) set('destination_country', patch.destinationCountry);
     if (patch.shippingMethod !== undefined) set('shipping_method', patch.shippingMethod);
     if (patch.governorate !== undefined) set('delivery_governorate', patch.governorate);
@@ -430,6 +467,7 @@ export async function updateOrder(ctx: Ctx, id: string, patch: UpdateOrderInput,
       const hasPurchases = (await tx.query('SELECT 1 FROM purchase_items pi JOIN order_items oi ON oi.id = pi.order_item_id WHERE oi.order_id = $1 LIMIT 1', [id])).rowCount > 0;
       if (patch.serviceType !== undefined && patch.serviceType !== o.service_type) {
         if (!o.is_draft && hasPurchases) throw conflict('LOCKED', 'لا يمكن تغيير نوع الخدمة بعد تسجيل مشتريات');
+        if (o.service_type === 'shipping_only' && !o.legacy_ref) await assertItemsPriced(tx, id);
         set('service_type', patch.serviceType);
       }
       if (patch.currency !== undefined && patch.currency !== o.currency) {
@@ -472,6 +510,7 @@ export async function addItem(ctx: Ctx, orderId: string, item: ItemInputDto, exp
     if (o.cancelled_at) throw conflict('ORDER_CANCELLED', 'الطلب ملغي');
     if (o.derived_status === 'delivered') throw conflict('ORDER_DELIVERED', 'الطلب مُسلَّم بالكامل. أنشئ طلباً جديداً.');
     validateItem(item, o.service_type);
+    assertSitePrice(item.sitePrice, o.service_type, item.name.trim());
     if (o.confirmed_at && !(await getSetting<boolean>(tx, 'orders.allow_edit_after_purchase')) && !can(c.actor, 'orders.approve_adjustment')) {
       throw forbidden('إضافة بنود بعد تأكيد الطلب تتطلب صلاحية الاعتماد');
     }
@@ -534,6 +573,7 @@ export async function updateItem(
       if (o.confirmed_at && !can(c.actor, 'orders.approve_adjustment')) throw forbidden('تعديل سعر الموقع بعد تأكيد الطلب يتطلب صلاحية الاعتماد');
       if (patch.sitePrice != null && (D(patch.sitePrice).isNaN() || D(patch.sitePrice).isNeg())) throw badRequest('INVALID_PRICE', 'سعر الموقع غير صالح');
       const price = patch.sitePrice !== undefined ? patch.sitePrice : it.site_unit_price;
+      if (!it.is_customer_owned) assertSitePrice(price, o.service_type, it.name);
       const st = await resolveSiteFields(c, { sitePrice: price, siteCurrency: patch.siteCurrency ?? it.site_currency }, tx);
       set('site_unit_price', st.unit);
       set('site_currency', st.ccy);

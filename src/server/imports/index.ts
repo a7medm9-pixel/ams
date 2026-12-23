@@ -669,7 +669,7 @@ async function commitOrders(tx: Tx, c: Ctx, importId: string, rows: any[]) {
       items: list.map((r) => ({ name: r.mapped.itemName, qty: r.mapped.qty, sellUnitPrice: r.mapped.sell, buyUnitPrice: r.mapped.buy })),
       submit: true,
       legacyRef: h.legacyRef,
-    });
+    }, { imported: true });
     if (h.createdAt) await tx.query('UPDATE orders SET created_at = $2 WHERE id = $1', [created.id, h.createdAt]);
     await tx.query("UPDATE import_rows SET status = 'imported', entity_type = 'order', entity_id = $2 WHERE id = ANY($1::bigint[])", [list.map((r) => r.id), created.id]);
     n++;

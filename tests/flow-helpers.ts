@@ -35,7 +35,8 @@ export async function mkOrder(
     address: 'المزة - شارع الجلاء',
     items: o.items.map((i, n) => ({ name: i.name ?? `منتج ${n + 1}`, qty: i.qty, sellUnitPrice: i.sell, sitePrice: i.site ?? null, siteCurrency: i.siteCurrency ?? null })),
     submit: true,
-  });
+    // items without a website price stand for records of the previous system: the commission falls back to the actual cost
+  }, { imported: o.items.some((i) => i.site == null) });
   if (o.deposit && Number(o.deposit) > 0) {
     const p = await recordPayment(by, { orderId: created.id, kind: 'deposit', amount: o.deposit, currency: o.currency ?? 'USD' });
     await approvePayment(w.accountant, p.id);

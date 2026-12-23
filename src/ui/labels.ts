@@ -88,6 +88,8 @@ export const EXCEPTION_TYPE: Record<string, string> = {
 };
 export const CLASSIFICATION: Record<string, string> = { individual: 'فرد', wholesale: 'جملة', vip: 'مميّز' };
 export const CONTACT_PREF: Record<string, string> = { whatsapp: 'واتساب', call: 'اتصال', sms: 'رسالة نصية' };
+/** the warehouse an order ships from; it decides how the sales commission is computed */
+export const SHIP_FROM: Record<string, string> = { AE: 'مستودع الإمارات', CN: 'مستودع الصين' };
 export const COUNTRY: Record<string, string> = { AE: 'الإمارات', CN: 'الصين', SY: 'سوريا', US: 'أمريكا', TR: 'تركيا', SA: 'السعودية', EG: 'مصر', JO: 'الأردن', LB: 'لبنان', DE: 'ألمانيا', GB: 'بريطانيا', KR: 'كوريا', JP: 'اليابان', IN: 'الهند', HK: 'هونغ كونغ' };
 export const CURRENCY: Record<string, string> = { USD: 'دولار أمريكي', AED: 'درهم إماراتي', SYP: 'ليرة سورية', CNY: 'يوان صيني', TRY: 'ليرة تركية', EUR: 'يورو', SAR: 'ريال سعودي' };
 export const ROLE_LABEL: Record<string, string> = { admin: 'مدير النظام', sales: 'مبيعات', purchasing: 'مشتريات', warehouse: 'مستودع', logistics: 'لوجستيات', delivery: 'مندوب توصيل', accountant: 'محاسب' };

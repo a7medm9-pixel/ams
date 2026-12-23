@@ -5,7 +5,7 @@ import { badRequest, conflict, forbidden, notFound, unprocessable } from '../err
 import { isUuid, nextRef } from '../common';
 import { getSetting } from '../settings';
 import { attributeCommission, computeCommission, validateTiers, type CommissionMethod, type Tier } from './commission';
-import { loadOrderFinance, loadOrderSlices, UNASSIGNED, type OrderFinance } from './loaders';
+import { loadCommissionCosts, loadOrderFinance, loadOrderSlices, UNASSIGNED, type CommissionCosts, type OrderFinance } from './loaders';
 import type { Slice } from './engine';
 import { activeCommissionPolicy, type PolicyRow } from './policy';
 
@@ -13,6 +13,8 @@ import { activeCommissionPolicy, type PolicyRow } from './policy';
  * Team commissions (spec §9).
  *  - Sales commission is charged on the employee's MONTHLY qualified Gross Profit, never on net profit. The purchase side of that
  *    profit is the price the employee entered from the supplier's website (falling back to the actual cost when none was entered).
+ *  - Orders shipped from the UAE warehouse are charged on that profit as it is (their cost is per carton, never per order). For orders
+ *    shipped from the China warehouse the order's own shipping, customs and delivery expenses are deducted first (policy: deduct_cn_costs).
  *  - The tier method (whole vs marginal) and the eligibility rule come from an editable policy. A policy must be approved by
  *    management before a run can be finalised; until then every figure is labelled "estimate".
  *  - Each commission line is attributed to exactly one (order item, shipment) slice, so a shipment shows its share ONCE and
@@ -45,6 +47,8 @@ export interface PolicyInput {
   tiers: Tier[];
   deliveryIndividualUsd: string | number;
   deliveryWholesaleMaxUsd: string | number;
+  /** deduct shipping, customs and delivery from the profit of China-warehouse orders (default: yes) */
+  deductCnCosts?: boolean;
   notes?: string | null;
 }
 
@@ -61,6 +65,7 @@ const policyView = (p: any) => ({
   tiers: p.tiers as Tier[],
   deliveryIndividualUsd: String(p.delivery_individual_usd),
   deliveryWholesaleMaxUsd: String(p.delivery_wholesale_max_usd),
+  deductCnCosts: !!p.deduct_cn_costs,
   status: p.status as keyof typeof POLICY_STATUS_AR,
   statusLabel: POLICY_STATUS_AR[p.status as keyof typeof POLICY_STATUS_AR],
   approvedAt: p.approved_at ?? null,
@@ -70,7 +75,7 @@ const policyView = (p: any) => ({
 });
 
 const POLICY_SELECT = `SELECT p.id, p.name, p.version, p.effective_from::text, p.effective_to::text, p.calc_method, p.eligibility, p.tiers,
-        p.delivery_individual_usd::text, p.delivery_wholesale_max_usd::text, p.status, p.approved_at, p.notes, p.created_at, p.created_by, u.full_name AS approved_by_name
+        p.delivery_individual_usd::text, p.delivery_wholesale_max_usd::text, p.deduct_cn_costs, p.status, p.approved_at, p.notes, p.created_at, p.created_by, u.full_name AS approved_by_name
    FROM commission_policies p LEFT JOIN users u ON u.id = p.approved_by`;
 
 function validatePolicy(input: PolicyInput) {
@@ -101,16 +106,16 @@ export async function savePolicy(ctx: Ctx, input: PolicyInput) {
       if (cur.status !== 'draft') throw conflict('POLICY_LOCKED', 'لا يمكن تعديل سياسة معتمدة. أنشئ منها نسخة جديدة وعدّلها.');
       await tx.query(
         `UPDATE commission_policies SET name = $2, effective_from = $3::date, effective_to = $4::date, calc_method = $5, eligibility = $6, tiers = $7::jsonb,
-                delivery_individual_usd = $8, delivery_wholesale_max_usd = $9, notes = $10, updated_at = now() WHERE id = $1`,
-        [input.id, v.name, input.effectiveFrom, input.effectiveTo || null, input.calcMethod, input.eligibility, JSON.stringify(v.tiers), v.di.toString(), v.dw.toString(), input.notes?.trim() || null],
+                delivery_individual_usd = $8, delivery_wholesale_max_usd = $9, notes = $10, deduct_cn_costs = COALESCE($11, deduct_cn_costs), updated_at = now() WHERE id = $1`,
+        [input.id, v.name, input.effectiveFrom, input.effectiveTo || null, input.calcMethod, input.eligibility, JSON.stringify(v.tiers), v.di.toString(), v.dw.toString(), input.notes?.trim() || null, input.deductCnCosts ?? null],
       );
       return { id: input.id };
     }
     const version = (await tx.query<{ v: number }>('SELECT COALESCE(MAX(version), 0)::int + 1 AS v FROM commission_policies WHERE name = $1', [v.name])).rows[0].v;
     const r = await tx.query<{ id: string }>(
-      `INSERT INTO commission_policies(name, version, effective_from, effective_to, calc_method, eligibility, tiers, delivery_individual_usd, delivery_wholesale_max_usd, notes, created_by)
-       VALUES ($1,$2,$3::date,$4::date,$5,$6,$7::jsonb,$8,$9,$10,$11) RETURNING id`,
-      [v.name, version, input.effectiveFrom, input.effectiveTo || null, input.calcMethod, input.eligibility, JSON.stringify(v.tiers), v.di.toString(), v.dw.toString(), input.notes?.trim() || null, c.actor!.id],
+      `INSERT INTO commission_policies(name, version, effective_from, effective_to, calc_method, eligibility, tiers, delivery_individual_usd, delivery_wholesale_max_usd, notes, created_by, deduct_cn_costs)
+       VALUES ($1,$2,$3::date,$4::date,$5,$6,$7::jsonb,$8,$9,$10,$11,$12) RETURNING id`,
+      [v.name, version, input.effectiveFrom, input.effectiveTo || null, input.calcMethod, input.eligibility, JSON.stringify(v.tiers), v.di.toString(), v.dw.toString(), input.notes?.trim() || null, c.actor!.id, input.deductCnCosts ?? true],
     );
     return { id: r.rows[0].id };
   });
@@ -126,9 +131,9 @@ export async function newPolicyVersion(ctx: Ctx, id: string) {
     const version = (await tx.query<{ v: number }>('SELECT COALESCE(MAX(version), 0)::int + 1 AS v FROM commission_policies WHERE name = $1', [p.name])).rows[0].v;
     const today = c.now().toISOString().slice(0, 10);
     const r = await tx.query<{ id: string }>(
-      `INSERT INTO commission_policies(name, version, effective_from, calc_method, eligibility, tiers, delivery_individual_usd, delivery_wholesale_max_usd, notes, created_by)
-       VALUES ($1,$2,$3::date,$4,$5,$6::jsonb,$7,$8,$9,$10) RETURNING id`,
-      [p.name, version, today, p.calc_method, p.eligibility, JSON.stringify(p.tiers), p.delivery_individual_usd, p.delivery_wholesale_max_usd, p.notes, c.actor!.id],
+      `INSERT INTO commission_policies(name, version, effective_from, calc_method, eligibility, tiers, delivery_individual_usd, delivery_wholesale_max_usd, notes, created_by, deduct_cn_costs)
+       VALUES ($1,$2,$3::date,$4,$5,$6::jsonb,$7,$8,$9,$10,$11) RETURNING id`,
+      [p.name, version, today, p.calc_method, p.eligibility, JSON.stringify(p.tiers), p.delivery_individual_usd, p.delivery_wholesale_max_usd, p.notes, c.actor!.id, p.deduct_cn_costs],
     );
     return { id: r.rows[0].id, version };
   });
@@ -191,6 +196,62 @@ export async function getPolicy(ctx: Ctx, id: string) {
   const p = (await reader(ctx).query<any>(`${POLICY_SELECT} WHERE p.id = $1`, [id])).rows[0];
   if (!p) throw notFound('السياسة');
   return policyView(p);
+}
+
+/** The one commission rate as the settings screen shows it: what applies this month, and a change already scheduled for a later one. */
+export async function getCommissionRate(ctx: Ctx) {
+  assertCan(ctx, ['commissions.manage', 'commissions.approve', 'commissions.view_all']);
+  const q = reader(ctx);
+  const month = await monthOf(ctx.now(), await getSetting<string>(q, 'locale.default_timezone'), q);
+  const cur = await activeCommissionPolicy(q, lastDayOf(month));
+  const next = (await q.query<any>(`${POLICY_SELECT} WHERE p.status = 'approved' AND p.effective_from > $1::date ORDER BY p.effective_from LIMIT 1`, [lastDayOf(month)])).rows[0];
+  const frozen = (await q.query("SELECT 1 FROM commission_runs WHERE period_month >= $1 AND status IN ('approved','paid') LIMIT 1", [month])).rowCount > 0;
+  const view = (p: { tiers: Tier[]; deduct_cn_costs: boolean; effective_from: string }) => ({
+    // null = the policy in force has several rates (edited from the policies screen)
+    rate: new Set(p.tiers.map((t) => t.rate)).size === 1 ? p.tiers[0].rate : null,
+    tiers: p.tiers,
+    deductCnCosts: p.deduct_cn_costs,
+    effectiveFrom: p.effective_from,
+  });
+  return { month, current: cur ? { ...view(cur.policy), approved: cur.approved } : null, scheduled: next ? view(next) : null, currentMonthFrozen: frozen };
+}
+
+/**
+ * Sets one rate for every profit level, from the first day of a month (statements are monthly: a rate never changes in the middle of one).
+ * It goes through the ordinary policy versions, so statements already approved keep the policy they were computed with.
+ */
+export async function setCommissionRate(ctx: Ctx, input: { rate: number; deductCnCosts?: boolean; from?: 'this_month' | 'next_month' }) {
+  assertCan(ctx, 'commissions.manage');
+  assertCan(ctx, 'commissions.approve');
+  if (!Number.isFinite(input.rate) || input.rate < 0 || input.rate > 1) throw badRequest('INVALID_RATE', 'النسبة يجب أن تكون بين 0 و100');
+  return inTx(ctx, async (tx, c) => {
+    const month = await monthOf(c.now(), await getSetting<string>(tx, 'locale.default_timezone'), tx);
+    const from = input.from === 'next_month' ? nextMonthStart(month) : `${month}-01`;
+    if ((await tx.query("SELECT 1 FROM commission_runs WHERE period_month >= $1 AND status IN ('approved','paid') LIMIT 1", [from.slice(0, 7)])).rowCount) {
+      throw conflict('RUN_FROZEN', 'كشف هذا الشهر معتمد. طبّق النسبة الجديدة من بداية الشهر القادم.');
+    }
+    const base = (await activeCommissionPolicy(tx, lastDayOf(from.slice(0, 7))))?.policy;
+    // approved policies that would start on or after this one are replaced by it
+    for (const o of (await tx.query<{ id: string }>("SELECT id FROM commission_policies WHERE status = 'approved' AND effective_from >= $1::date FOR UPDATE", [from])).rows) {
+      await retirePolicy(c, o.id, 'استُبدلت بتعديل نسبة العمولة من الإعدادات');
+    }
+    const p = await savePolicy(c, {
+      name: base?.name ?? 'سياسة العمولة',
+      effectiveFrom: from,
+      calcMethod: 'whole',
+      eligibility: base?.eligibility ?? 'delivered',
+      tiers: [{ above: 0, rate: input.rate }],
+      deliveryIndividualUsd: base?.delivery_individual_usd ?? 1,
+      deliveryWholesaleMaxUsd: base?.delivery_wholesale_max_usd ?? 6,
+      deductCnCosts: input.deductCnCosts ?? base?.deduct_cn_costs ?? true,
+      notes: 'نسبة موحّدة محدَّدة من شاشة الإعدادات',
+    });
+    await approvePolicy(c, p.id);
+    // statements prepared with the old rate must be computed again before anyone can approve them
+    const stale = (await tx.query<{ id: string }>("UPDATE commission_runs SET status = 'estimate', updated_at = now() WHERE status = 'calculated' AND period_month >= $1 RETURNING id", [from.slice(0, 7)])).rows;
+    if (stale.length) await tx.query("UPDATE commission_run_employees SET status = 'estimate' WHERE run_id = ANY($1::uuid[])", [stale.map((r) => r.id)]);
+    return { id: p.id, rate: input.rate, effectiveFrom: from };
+  });
 }
 
 /** Side-by-side result of both methods for a monthly profit figure, so management can compare before approving a policy. */
@@ -268,9 +329,26 @@ const lastDayOf = (month: string): string => {
   return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
 };
 
-/** The GP lines of an order as they stand now: one per (item, shipment) slice, plus a residual line when slices do not add up to the order. */
-function baseLinesOf(f: OrderFinance, slices: Slice[]): { itemId: string | null; shipmentId: string | null; gp: Dec }[] {
-  const out: { itemId: string | null; shipmentId: string | null; gp: Dec }[] = [];
+interface BaseLine {
+  itemId: string | null;
+  shipmentId: string | null;
+  gp: Dec;
+}
+
+/** The policy whose statement an order delivered at `at` falls into (statements are monthly). */
+export async function policyOfMonthOf(q: Queryable, at: Date) {
+  return activeCommissionPolicy(q, lastDayOf(await monthOf(at, await getSetting<string>(q, 'locale.default_timezone'), q)));
+}
+
+/** The profit an order brings to its employee: sale − website price, minus the order's own costs when they are given. */
+export const commissionBase = (f: OrderFinance, costs?: CommissionCosts): Dec | null => (f.money.commissionGpUsd === null ? null : f.money.commissionGpUsd.minus(costs?.totalUsd ?? ZERO));
+
+/**
+ * The lines of an order's commission basis as they stand now: one per (item, shipment) slice, plus one per (order, shipment) for what does
+ * not belong to an item — deducted costs, and a residual when the slices do not add up to the order.
+ */
+function baseLinesOf(f: OrderFinance, slices: Slice[], costs?: CommissionCosts): BaseLine[] {
+  const out: BaseLine[] = [];
   let sum = ZERO;
   for (const s of slices) {
     if (s.commissionGpUsd === null) continue;
@@ -278,8 +356,9 @@ function baseLinesOf(f: OrderFinance, slices: Slice[]): { itemId: string | null;
     sum = sum.plus(s.commissionGpUsd);
   }
   const gp = f.money.commissionGpUsd ?? ZERO;
-  const residual = gp.minus(sum);
-  if (!residual.isZero()) out.push({ itemId: null, shipmentId: null, gp: residual });
+  const whole = new Map<string, Dec>([[UNASSIGNED, gp.minus(sum)]]);
+  for (const [k, v] of costs?.byShipment ?? []) whole.set(k, (whole.get(k) ?? ZERO).minus(v));
+  for (const [k, v] of whole) if (!v.isZero()) out.push({ itemId: null, shipmentId: k === UNASSIGNED ? null : k, gp: v });
   return out;
 }
 
@@ -362,21 +441,33 @@ export async function computeRunData(
   }
   const fin = await loadOrderFinance(q, orders.map((o) => o.id));
   const slicesBy = await loadOrderSlices(q, orders.map((o) => o.id), fin);
+  const costsBy = policy.deduct_cn_costs ? await loadCommissionCosts(q, orders.map((o) => o.id)) : new Map<string, CommissionCosts>();
   const groups = new Map<string, { gp: Dec; orders: Set<string>; drafts: RunLine[] }>();
   for (const o of orders) {
     const f = fin.get(o.id)!;
-    if (f.money.commissionGpUsd === null) {
+    const costs = costsBy.get(o.id);
+    const base = commissionBase(f, costs);
+    if (base === null) {
       warnings.push({ code: 'COST_UNKNOWN', ref: o.ref, message: `الطلب ${o.ref} مؤجَّل: لا سعر موقع ولا تكلفة شراء مكتملة لبعض بنوده. سيُدرج تلقائياً في أول كشف بعد إدخال أحدهما.` });
       continue;
     }
     if (f.money.itemsWithoutSitePrice > 0) {
       warnings.push({ code: 'SITE_PRICE_MISSING', ref: o.ref, message: `الطلب ${o.ref}: ${f.money.itemsWithoutSitePrice} بند بلا سعر موقع، فاحتُسب ربحه للعمولة على تكلفة الشراء الفعلية.` });
     }
+    if (costs?.sharedShipmentCost) {
+      warnings.push({ code: 'CN_SHARED_COST', ref: o.ref, message: `الطلب ${o.ref} (مستودع الصين) في شحنة مشتركة مع طلبات أخرى، فلم تُخصم تكلفة الشحنة من عمولته. سجّل حصة الطلب كمصروف على الطلب نفسه لتُخصم.` });
+    }
+    if (costs && costs.pending > 0) {
+      warnings.push({ code: 'CN_COST_PENDING', ref: o.ref, message: `الطلب ${o.ref} (مستودع الصين): ${costs.pending} مصروف شحن/جمارك/توصيل بانتظار الاعتماد ولم يُخصم بعد من ربح العمولة.` });
+    } else if (costs && !costs.sharedShipmentCost && costs.totalUsd.isZero()) {
+      warnings.push({ code: 'CN_COST_MISSING', ref: o.ref, message: `الطلب ${o.ref} (مستودع الصين) بلا مصاريف شحن أو جمارك أو توصيل مسجّلة، فاحتُسبت عمولته دون خصم. سجّل المصاريف قبل اعتماد الكشف.` });
+    }
     const g = groups.get(o.sales_id) ?? { gp: ZERO, orders: new Set<string>(), drafts: [] };
-    g.gp = g.gp.plus(f.money.commissionGpUsd);
+    g.gp = g.gp.plus(base);
     g.orders.add(o.id);
-    for (const b of baseLinesOf(f, slicesBy.get(o.id) ?? [])) {
-      g.drafts.push({ employeeId: o.sales_id, kind: 'sales', orderId: o.id, orderItemId: b.itemId, shipmentId: b.shipmentId, deliveryId: null, baseUsd: b.gp, amountUsd: ZERO, note: null, eventAt: o.event_at });
+    for (const b of baseLinesOf(f, slicesBy.get(o.id) ?? [], costs)) {
+      const note = b.itemId === null && costs && !costs.totalUsd.isZero() ? 'خصم الشحن والجمارك والتوصيل' : null;
+      g.drafts.push({ employeeId: o.sales_id, kind: 'sales', orderId: o.id, orderItemId: b.itemId, shipmentId: b.shipmentId, deliveryId: null, baseUsd: b.gp, amountUsd: ZERO, note, eventAt: o.event_at });
     }
     groups.set(o.sales_id, g);
   }
@@ -442,17 +533,22 @@ export async function computeRunData(
     const meta = new Map(
       (await q.query<{ id: string; ref: string; cancelled: boolean }>('SELECT id, ref, (cancelled_at IS NOT NULL OR is_draft) AS cancelled FROM orders WHERE id = ANY($1::uuid[])', [ids])).rows.map((r) => [r.id, r]),
     );
+    const c2 = await loadCommissionCosts(q, ids);
     const rates = new Map<string, Dec>();
+    const deducts = new Map<string, boolean>(); // the rule of the policy the order was settled with, not today's
     for (const r of (
-      await q.query<{ order_id: string; employee_id: string; effective_rate: string | null }>(
-        `SELECT DISTINCT ON (cl.order_id, cl.employee_id) cl.order_id, cl.employee_id, re.effective_rate::text
-           FROM commission_lines cl JOIN commission_runs r ON r.id = cl.run_id
+      await q.query<{ order_id: string; employee_id: string; effective_rate: string | null; deduct_cn_costs: boolean }>(
+        `SELECT DISTINCT ON (cl.order_id, cl.employee_id) cl.order_id, cl.employee_id, re.effective_rate::text, cp.deduct_cn_costs
+           FROM commission_lines cl JOIN commission_runs r ON r.id = cl.run_id JOIN commission_policies cp ON cp.id = r.policy_id
            JOIN commission_run_employees re ON re.run_id = r.id AND re.employee_id = cl.employee_id
           WHERE cl.kind = 'sales' AND r.status IN ('approved','paid') AND r.period_month < $1 AND cl.order_id = ANY($2::uuid[])
           ORDER BY cl.order_id, cl.employee_id, r.period_month DESC`,
         [month, ids],
       )
-    ).rows) rates.set(`${r.order_id}|${r.employee_id}`, D(r.effective_rate ?? 0));
+    ).rows) {
+      rates.set(`${r.order_id}|${r.employee_id}`, D(r.effective_rate ?? 0));
+      deducts.set(`${r.order_id}|${r.employee_id}`, r.deduct_cn_costs);
+    }
     const byOrder = new Map<string, typeof claimed>();
     for (const c of claimed) byOrder.set(c.order_id, [...(byOrder.get(c.order_id) ?? []), c]);
     for (const [orderId, cls] of byOrder) {
@@ -463,8 +559,9 @@ export async function computeRunData(
         warnings.push({ code: 'COST_UNKNOWN', ref: m?.ref, message: `تعذّر مراجعة تسوية الطلب ${m?.ref} لأن تكلفته أصبحت غير معروفة.` });
         continue;
       }
-      const cur = new Map<string, { itemId: string | null; shipmentId: string | null; gp: Dec }>();
-      if (f && !m?.cancelled) for (const b of baseLinesOf(f, s2.get(orderId) ?? [])) cur.set(`${b.itemId ?? '-'}|${b.shipmentId ?? UNASSIGNED}`, b);
+      const costs = deducts.get(`${orderId}|${empId}`) ? c2.get(orderId) : undefined;
+      const cur = new Map<string, BaseLine>();
+      if (f && !m?.cancelled) for (const b of baseLinesOf(f, s2.get(orderId) ?? [], costs)) cur.set(`${b.itemId ?? '-'}|${b.shipmentId ?? UNASSIGNED}`, b);
       const done = new Map<string, Dec>();
       for (const c of cls) done.set(`${c.order_item_id ?? '-'}|${c.shipment_id ?? UNASSIGNED}`, D(c.claimed));
       const rate = rates.get(`${orderId}|${empId}`) ?? ZERO;
@@ -475,7 +572,7 @@ export async function computeRunData(
         const amount = round(delta.mul(rate), 2);
         lines.push({
           employeeId: empId, kind: 'adjustment', orderId, orderItemId: itemKey === '-' ? null : itemKey, shipmentId: shipKey === UNASSIGNED ? null : shipKey, deliveryId: null,
-          baseUsd: delta, amountUsd: amount, note: `تسوية على الطلب ${m?.ref ?? ''} بعد اعتماد كشف سابق (مرتجع/إلغاء/تصحيح) بنسبة ${rate.mul(100).toFixed(2)}%`, eventAt: null,
+          baseUsd: delta, amountUsd: amount, note: `تسوية على الطلب ${m?.ref ?? ''} بعد اعتماد كشف سابق (مرتجع/إلغاء/مصروف/تصحيح) بنسبة ${rate.mul(100).toFixed(2)}%`, eventAt: null,
         });
         const e = emp(empId);
         e.adjustmentsUsd = e.adjustmentsUsd.plus(amount);
@@ -643,6 +740,7 @@ export async function approveRun(ctx: Ctx, id: string) {
     if (['approved', 'paid'].includes(r.status)) return { id, status: r.status as string, alreadyApplied: true };
     if (r.status === 'void') throw conflict('INVALID_STATE', 'الكشف ملغى');
     if (r.status === 'estimate') {
+      if (r.policy_was_approved) throw conflict('REGENERATE_REQUIRED', 'تغيّرت نسبة العمولة بعد احتساب هذا الكشف. أعد احتسابه ليصبح قابلاً للاعتماد.');
       const pol = (await tx.query<{ status: string }>('SELECT status FROM commission_policies WHERE id = $1', [r.policy_id])).rows[0];
       if (pol?.status === 'approved') throw conflict('REGENERATE_REQUIRED', 'اعتُمدت السياسة بعد احتساب هذا الكشف. أعد احتسابه ليصبح قابلاً للاعتماد.');
       throw conflict('POLICY_NOT_APPROVED', 'لا يُعتمد كشف نهائي قبل موافقة الإدارة على سياسة العمولات المستخدمة.');

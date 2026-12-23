@@ -3,7 +3,7 @@ import { loadShipmentFinance } from '@/server/finance/loaders';
 import {
   approvePolicy, approveRun, generateRun, getRun, listPolicies, listRuns, markRunPaid, myCommissions, previewRun, retirePolicy, savePolicy, simulate, voidRun,
 } from '@/server/finance/commissions';
-import { REFERENCE_TIERS } from '@/server/finance/commission';
+import { DEFAULT_TIERS, REFERENCE_TIERS } from '@/server/finance/commission';
 import { setSetting } from '@/server/settings';
 import { proposeAdjustment } from '@/server/orders/service';
 import { createDelivery, recordOutcome } from '@/server/logistics/deliveries';
@@ -24,6 +24,9 @@ beforeAll(async () => {
   const supplier = await mkSupplier(w);
   month = (await one<{ m: string }>("SELECT to_char(now() AT TIME ZONE 'Asia/Damascus', 'YYYY-MM') AS m")).m;
   seededPolicyId = (await one<{ id: string }>('SELECT id FROM commission_policies LIMIT 1')).id;
+  expect((await one('SELECT tiers, deduct_cn_costs FROM commission_policies')).tiers).toEqual(DEFAULT_TIERS); // a new system starts at 20% for every tier
+  // the specification's tiered example, computed on the gross profit of every order: still a valid policy
+  await w.db.query('UPDATE commission_policies SET tiers = $1::jsonb, deduct_cn_costs = false', [JSON.stringify(REFERENCE_TIERS)]);
 
   // the five UAE orders of the specification (§7.3): purchase 285, sale 445, Gross Profit 160
   const spec = [['40', '65'], ['100', '140'], ['25', '45'], ['70', '110'], ['50', '85']];

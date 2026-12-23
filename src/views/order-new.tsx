@@ -6,8 +6,8 @@ import { CustomerPicker, type CustomerLite } from '@/ui/customer-picker';
 import { Checkbox, Field, NumberInput, Select, TextInput, Textarea } from '@/ui/forms';
 import { fmtMoney, normalizeNumberInput } from '@/ui/format';
 import { Icon } from '@/ui/icons';
-import { Alert, Card, PageHead, Spinner } from '@/ui/kit';
-import { COUNTRY, SERVICE_TYPE, SHIPPING_METHOD_LONG, SOURCE, flag, label, optionsOf } from '@/ui/labels';
+import { Alert, Card, PageHead, Spinner, cx } from '@/ui/kit';
+import { SERVICE_TYPE, SHIPPING_METHOD_LONG, SHIP_FROM, SOURCE, flag, label, optionsOf } from '@/ui/labels';
 import { useSession } from '@/ui/session';
 import { useToast } from '@/ui/toast';
 import { Money } from '@/ui/kit';
@@ -26,7 +26,7 @@ export function OrderNewView() {
   const [isNew, setIsNew] = useState(false);
   const [nc, setNc] = useState({ fullName: '', phone: '' });
   const [f, setF] = useState({
-    serviceType: 'retail', source: s.list('orders.sources', ['whatsapp'])[0] ?? 'whatsapp', purchaseCountry: s.list('orders.purchase_countries', ['AE'])[0] ?? 'AE',
+    serviceType: 'retail', source: s.list('orders.sources', ['whatsapp'])[0] ?? 'whatsapp', purchaseCountry: '', // no default: the employee must choose the warehouse, his commission depends on it
     shippingMethod: 'fast', currency: 'USD', governorate: '', address: '', depositRequired: '', internalNotes: '', customerNotes: '',
   });
   const currencies = s.list('finance.currencies', ['USD']);
@@ -54,11 +54,12 @@ export function OrderNewView() {
     if (!isNew && !customer) miss.customer = 'اختر العميل أو أضف عميلاً جديداً';
     if (isNew && !nc.fullName.trim()) miss.fullName = 'اسم العميل مطلوب';
     if (isNew && !nc.phone.trim()) miss.phone = 'رقم الهاتف مطلوب';
+    if (!f.purchaseCountry) miss.shipFrom = 'اختر المستودع الذي ستُشحن منه البضاعة';
     if (!filled.length) miss.items = 'أضف بنداً واحداً على الأقل';
     filled.forEach((r, i) => {
       if (!(parseInt(r.qty) > 0)) miss[`qty${i}`] = 'الكمية غير صالحة';
       if (r.price === '' || !(Number(normalizeNumberInput(r.price)) >= 0)) miss[`price${i}`] = 'السعر مطلوب';
-      if (needSite && (r.site === '' || !(Number(normalizeNumberInput(r.site)) >= 0))) miss[`site${i}`] = 'سعر الموقع مطلوب';
+      if (needSite && !(Number(normalizeNumberInput(r.site)) > 0)) miss[`site${i}`] = 'سعر الشراء مطلوب';
     });
     if (Object.keys(miss).length) {
       setFe(miss);
@@ -156,6 +157,33 @@ export function OrderNewView() {
             </div>
           </Card>
 
+          <Card title={<>من أي مستودع ستُشحن البضاعة؟ <span className="req" aria-hidden>*</span></>}>
+            <div className="big-actions" role="radiogroup" aria-label="مستودع الشحن">
+              {Object.entries(SHIP_FROM).map(([c, name]) => (
+                <button
+                  key={c}
+                  type="button"
+                  role="radio"
+                  aria-checked={f.purchaseCountry === c}
+                  className={cx('btn btn-lg', f.purchaseCountry === c && 'btn-primary')}
+                  onClick={() => {
+                    set({ purchaseCountry: c });
+                    setFe(({ shipFrom: _, ...x }) => x);
+                    setRows((x) => x.map((y) => (y.site === '' ? { ...y, siteCur: siteCurOf(c) } : y)));
+                  }}
+                >
+                  {flag(c)} {name}
+                </button>
+              ))}
+            </div>
+            {fe.shipFrom && <p className="err small" role="alert" style={{ margin: '.5rem 0 0', color: 'var(--red-ink)' }}>{fe.shipFrom}</p>}
+            {f.purchaseCountry && (
+              <p className="small muted" style={{ margin: '.6rem 0 0' }}>
+                {f.purchaseCountry === 'CN' ? 'العمولة من: سعر البيع − سعر الشراء − الشحن والجمارك والتوصيل.' : 'العمولة من: سعر البيع − سعر الشراء.'}
+              </p>
+            )}
+          </Card>
+
           <Card title="بنود الطلب" actions={<button type="button" className="btn btn-sm" onClick={() => setRows((r) => [...r, blank(Math.max(0, ...r.map((x) => x.key)) + 1, siteCurOf(f.purchaseCountry))])}><Icon name="plus" size={14} /> بند</button>}>
             {fe.items && <Alert tone="danger">{fe.items}</Alert>}
             <div className="stack">
@@ -169,10 +197,10 @@ export function OrderNewView() {
                     <Field label={i === 0 ? 'الكمية' : undefined} error={idx >= 0 ? fe[`qty${idx}`] : undefined}>
                       <NumberInput value={r.qty} onChange={(v) => setRows((x) => x.map((y) => (y.key === r.key ? { ...y, qty: v } : y)))} aria-label={`الكمية ${i + 1}`} style={{ width: 84 }} inputMode="numeric" />
                     </Field>
-                    <Field label={i === 0 ? `سعر البيع (${cur})` : undefined} error={idx >= 0 ? fe[`price${idx}`] : undefined}>
+                    <Field label={i === 0 ? `سعر البيع (${cur})` : undefined} required error={idx >= 0 ? fe[`price${idx}`] : undefined}>
                       <NumberInput value={r.price} onChange={(v) => setRows((x) => x.map((y) => (y.key === r.key ? { ...y, price: v } : y)))} aria-label={`سعر البيع ${i + 1}`} style={{ width: 120 }} />
                     </Field>
-                    <Field label={i === 0 ? 'سعر الشراء من الموقع' : undefined} error={idx >= 0 ? fe[`site${idx}`] : undefined}>
+                    <Field label={i === 0 ? 'سعر الشراء من الموقع' : undefined} required={needSite} error={idx >= 0 ? fe[`site${idx}`] : undefined}>
                       <div className="input-group">
                         <NumberInput value={r.site} onChange={(v) => setRows((x) => x.map((y) => (y.key === r.key ? { ...y, site: v } : y)))} aria-label={`سعر الموقع ${i + 1}`} placeholder={needSite ? '0.00' : 'اختياري'} />
                         <Select value={r.siteCur} onChange={(v) => setRows((x) => x.map((y) => (y.key === r.key ? { ...y, siteCur: v } : y)))} options={currencies.map((c) => ({ value: c, label: c }))} aria-label={`عملة سعر الموقع ${i + 1}`} style={{ width: 80 }} />
@@ -194,8 +222,8 @@ export function OrderNewView() {
             </div>
             {needSite && (
               <div className="spread" style={{ marginTop: '.4rem' }}>
-                <span className="muted small">ربحك من الطلب (تُحسب عمولتك منه)</span>
-                <span>{sitePt !== null ? <Money v={sitePt} cur={cur} strong /> : <span className="faint small">{filled.length && filled.every((r) => r.site !== '') ? 'يظهر في صفحة الطلب بعد الحفظ' : 'يظهر بعد إدخال أسعار الموقع'}</span>}</span>
+                <span className="muted small">{f.purchaseCountry === 'CN' ? 'ربحك من الطلب (قبل خصم الشحن والجمارك والتوصيل)' : 'ربحك من الطلب (تُحسب عمولتك منه)'}</span>
+                <span>{sitePt !== null ? <Money v={sitePt} cur={cur} strong /> : <span className="faint small">{filled.length && filled.every((r) => r.site !== '') ? 'يظهر في صفحة الطلب بعد الحفظ' : 'يظهر بعد إدخال أسعار الشراء'}</span>}</span>
               </div>
             )}
           </Card>
@@ -223,7 +251,6 @@ export function OrderNewView() {
             <div className="stack">
               <Field label="نوع الخدمة"><Select value={f.serviceType} onChange={(v) => set({ serviceType: v })} options={optionsOf(SERVICE_TYPE)} /></Field>
               <Field label="مصدر الطلب"><Select value={f.source} onChange={(v) => set({ source: v })} options={s.list('orders.sources').map((x) => ({ value: x, label: label(SOURCE, x) }))} /></Field>
-              <Field label="بلد الشراء"><Select value={f.purchaseCountry} onChange={(v) => { set({ purchaseCountry: v }); setRows((x) => x.map((y) => (y.site === '' ? { ...y, siteCur: siteCurOf(v) } : y))); }} options={s.list('orders.purchase_countries').map((c) => ({ value: c, label: `${flag(c)} ${COUNTRY[c] ?? c}` }))} /></Field>
               <Field label="طريقة الشحن"><Select value={f.shippingMethod} onChange={(v) => set({ shippingMethod: v })} options={optionsOf(SHIPPING_METHOD_LONG)} /></Field>
               <Field label="عملة الطلب" hint={cur !== 'USD' ? 'يُثبَّت سعر الصرف الحالي عند إرسال الطلب' : undefined}>
                 <Select value={f.currency} onChange={(v) => set({ currency: v })} options={s.list('finance.currencies', ['USD']).map((c) => ({ value: c, label: c }))} />

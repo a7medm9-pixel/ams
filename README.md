@@ -89,7 +89,7 @@ docker compose exec web npm run admin:create
 | [`docs/ACCOUNTING.md`](docs/ACCOUNTING.md) | قواعد الحساب والمعادلات وأمثلة الإمارات والصين والتسويات والعمولات |
 | [`docs/RBAC.md`](docs/RBAC.md) | مصفوفة الصلاحيات والأدوار (مُولَّدة) ومبادئ الرؤية |
 | [`docs/SETTINGS.md`](docs/SETTINGS.md) | كل الإعدادات القابلة للتعديل وقيمها الافتراضية (مُولَّدة) |
-| [`docs/API.md`](docs/API.md) · [`API-ROUTES.md`](docs/API-ROUTES.md) · [`openapi.json`](docs/openapi.json) | توثيق الواجهة البرمجية (246 مساراً) |
+| [`docs/API.md`](docs/API.md) · [`API-ROUTES.md`](docs/API-ROUTES.md) · [`openapi.json`](docs/openapi.json) | توثيق الواجهة البرمجية (248 مساراً) |
 | [`docs/OPERATIONS.md`](docs/OPERATIONS.md) | دليل التشغيل اليومي للموظفين + النسخ الاحتياطي والاستعادة |
 | [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) | النشر والأمان والمراقبة وقائمة ما قبل الإطلاق |
 | [`docs/DECISIONS.md`](docs/DECISIONS.md) | الافتراضات المتّخذة والقرارات التي تنتظر الإدارة (§22) |

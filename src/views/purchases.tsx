@@ -82,7 +82,7 @@ function QueueTab({ onRecorded }: { onRecorded: () => void }) {
       title="بنود بانتظار الشراء"
       actions={
         <div className="row-nowrap">
-          <select className="select" aria-label="بلد الشراء" value={country} onChange={(e) => { setCountry(e.target.value); setSel(new Set()); }} style={{ width: 'auto' }}>
+          <select className="select" aria-label="مستودع الشحن" value={country} onChange={(e) => { setCountry(e.target.value); setSel(new Set()); }} style={{ width: 'auto' }}>
             <option value="">كل البلدان</option>
             {s.list('orders.purchase_countries', ['AE', 'CN']).map((c) => <option key={c} value={c}>{flag(c)} {COUNTRY[c] ?? c}</option>)}
           </select>

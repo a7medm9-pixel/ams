@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import { api, errMessage } from '@/ui/api';
-import { Field, FormModal, Select, TextInput, Textarea, useMutation, type FieldDef } from '@/ui/forms';
+import { Checkbox, Field, FormModal, Select, TextInput, Textarea, useMutation, type FieldDef } from '@/ui/forms';
 import { fmtDate, fmtDateTime, fmtNum, fmtPct, monthStr, normalizeNumberInput, todayStr } from '@/ui/format';
 import { useApi, useDisclosure, useUrlParams } from '@/ui/hooks';
 import { Icon } from '@/ui/icons';
@@ -16,7 +16,7 @@ import { useToast } from '@/ui/toast';
 interface Tier { above: number; rate: number }
 interface Policy {
   id: string; name: string; version: number; effectiveFrom: string; effectiveTo: string | null; calcMethod: 'whole' | 'marginal'; calcMethodLabel: string;
-  eligibility: 'delivered' | 'collected' | 'accountant_approved'; eligibilityLabel: string; tiers: Tier[]; deliveryIndividualUsd: string; deliveryWholesaleMaxUsd: string;
+  eligibility: 'delivered' | 'collected' | 'accountant_approved'; eligibilityLabel: string; tiers: Tier[]; deliveryIndividualUsd: string; deliveryWholesaleMaxUsd: string; deductCnCosts: boolean;
   status: 'draft' | 'approved' | 'retired'; statusLabel: string; approvedAt: string | null; approvedByName: string | null; notes: string | null; createdAt: string;
 }
 interface Warn { code: string; message: string; ref?: string }
@@ -216,7 +216,7 @@ function RunsPanel() {
   return (
     <div className="stack">
       <Alert tone="info" icon="info">
-        عمولة المبيعات تُحتسب على <strong>Gross Profit الشهري المؤهل للموظف</strong> (سعر البيع − سعر الشراء) وليس على صافي الربح. لا يُعتمد كشف نهائي قبل موافقة الإدارة على السياسة المستخدمة، وكل رقم قبل ذلك «تقديري».
+        عمولة المبيعات تُحتسب على <strong>ربح الموظف الشهري</strong>: سعر البيع − سعر الشراء الذي كتبه، ولطلبات مستودع الصين تُخصم أيضاً تكاليف الشحن والجمارك والتوصيل. تُعدَّل النسبة من <Link href="/app/settings?tab=commission">الإعدادات ← نسبة العمولة</Link>. لا يُعتمد كشف نهائي قبل موافقة الإدارة على السياسة المستخدمة، وكل رقم قبل ذلك «تقديري».
       </Alert>
       {noPolicy && (
         <Alert tone="warn" icon="alert">
@@ -612,7 +612,7 @@ function PoliciesPanel() {
         ) : policies.error ? (
           <ErrorState error={policies.error} onRetry={policies.reload} />
         ) : list.length === 0 ? (
-          <Empty title="لا توجد سياسات عمولة" hint="أنشئ مسودة بالنسب المرجعية (15% / 18% / 21% / 24%) أو بما تقرره الإدارة." icon="wallet" />
+          <Empty title="لا توجد سياسات عمولة" hint="حدّد النسبة من الإعدادات ← نسبة العمولة، أو أنشئ سياسة بشرائح من هنا." icon="wallet" />
         ) : (
           <div className="table-wrap">
             <table className="table stackable">
@@ -707,12 +707,7 @@ interface TierDraft { above: string; rate: string }
 const tierToDraft = (t: Tier): TierDraft => ({ above: String(t.above), rate: String(Math.round(t.rate * 1e6) / 1e4) });
 const num = (v: string) => Number(normalizeNumberInput(v));
 const draftToTier = (d: TierDraft): Tier => ({ above: num(d.above), rate: Math.round(num(d.rate) * 1e4) / 1e6 });
-const REFERENCE_DRAFT: TierDraft[] = [
-  { above: '0', rate: '15' },
-  { above: '500', rate: '18' },
-  { above: '700', rate: '21' },
-  { above: '1000', rate: '24' },
-];
+const DEFAULT_DRAFT: TierDraft[] = [{ above: '0', rate: '20' }];
 
 function tierError(tiers: TierDraft[]): string | null {
   if (!tiers.length) return 'أضف شريحة واحدة على الأقل';
@@ -735,9 +730,10 @@ function PolicyDialog({ policy, readOnly, onClose, onSaved }: { policy: Policy |
   const [to, setTo] = useState(policy?.effectiveTo ?? '');
   const [method, setMethod] = useState<string>(policy?.calcMethod ?? 'whole');
   const [elig, setElig] = useState<string>(policy?.eligibility ?? 'collected');
-  const [tiers, setTiers] = useState<TierDraft[]>(policy ? policy.tiers.map(tierToDraft) : REFERENCE_DRAFT);
+  const [tiers, setTiers] = useState<TierDraft[]>(policy ? policy.tiers.map(tierToDraft) : DEFAULT_DRAFT);
   const [dInd, setDInd] = useState(policy?.deliveryIndividualUsd ? String(Number(policy.deliveryIndividualUsd)) : '1');
   const [dWho, setDWho] = useState(policy?.deliveryWholesaleMaxUsd ? String(Number(policy.deliveryWholesaleMaxUsd)) : '6');
+  const [deductCn, setDeductCn] = useState(policy?.deductCnCosts ?? true);
   const [notes, setNotes] = useState(policy?.notes ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -789,7 +785,7 @@ function PolicyDialog({ policy, readOnly, onClose, onSaved }: { policy: Policy |
       await api.post('/commission-policies', {
         ...(policy ? { id: policy.id } : {}),
         name: name.trim(), effectiveFrom: from, effectiveTo: to || null, calcMethod: method, eligibility: elig, tiers: tiers.map(draftToTier).sort((a, b) => a.above - b.above),
-        deliveryIndividualUsd: normalizeNumberInput(dInd) || '0', deliveryWholesaleMaxUsd: normalizeNumberInput(dWho) || '0', notes: notes.trim() || null,
+        deliveryIndividualUsd: normalizeNumberInput(dInd) || '0', deliveryWholesaleMaxUsd: normalizeNumberInput(dWho) || '0', deductCnCosts: deductCn, notes: notes.trim() || null,
       });
       toast.ok(policy ? 'حُفظت السياسة' : 'أُنشئت مسودة السياسة');
       onSaved();
@@ -874,12 +870,15 @@ function PolicyDialog({ policy, readOnly, onClose, onSaved }: { policy: Policy |
               <button type="button" className="btn btn-sm" onClick={() => setTiers((cur) => [...cur, { above: '', rate: '' }])}>
                 <Icon name="plus" size={16} /> شريحة
               </button>
-              <button type="button" className="link-btn" onClick={() => setTiers(REFERENCE_DRAFT)}>
-                استخدام النسب المرجعية (15 / 18 / 21 / 24)
+              <button type="button" className="link-btn" onClick={() => setTiers(DEFAULT_DRAFT)}>
+                نسبة واحدة لكل الشرائح (20%)
               </button>
             </div>
           )}
           {terr && editing && <span className="err">{terr}</span>}
+          <div style={{ marginTop: '.8rem' }}>
+            <Checkbox checked={deductCn} onChange={setDeductCn} disabled={readOnly} label="طلبات مستودع الصين: خصم الشحن والجمارك والتوصيل قبل حساب العمولة" />
+          </div>
         </Card>
 
         <div className="grid grid-2">

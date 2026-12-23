@@ -104,7 +104,7 @@ describe('what each role sees on the same order (field-level redaction)', () => 
     const o = ok(
       await c.sales.post('/orders', {
         newCustomer: { fullName: 'عميل الحجب', phone: '0966 111 222' }, serviceType: 'retail', purchaseCountry: 'AE', shippingMethod: 'fast', currency: 'USD', depositRequired: '0',
-        governorate: 'حلب', address: 'الفرقان', items: [{ name: 'قطعة', qty: 2, sellUnitPrice: '100' }], submit: true,
+        governorate: 'حلب', address: 'الفرقان', items: [{ name: 'قطعة', qty: 2, sellUnitPrice: '100', sitePrice: '75' }], submit: true,
       }),
       201,
     );

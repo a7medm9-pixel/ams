@@ -20469,6 +20469,9 @@
                   },
                   "isActive": {
                     "type": "boolean"
+                  },
+                  "deductFromCommission": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -21742,6 +21745,237 @@
         }
       }
     },
+    "/commission-rate": {
+      "get": {
+        "tags": [
+          "commissions"
+        ],
+        "summary": "نسبة عمولة المبيعات السارية (كما تظهر في الإعدادات)",
+        "operationId": "get_commission-rate",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-auth": "staff",
+        "x-permissions-any-of": [
+          "commissions.manage",
+          "commissions.approve",
+          "commissions.view_all"
+        ],
+        "responses": {
+          "200": {
+            "description": "نجاح",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "بيانات غير صالحة (VALIDATION_ERROR) أو خطأ في القاعدة التجارية",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "غير مسجّل الدخول",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ممنوع: صلاحية ناقصة أو 2FA/تغيير كلمة المرور مطلوب",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "غير موجود (أو خارج نطاق المستخدم)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "تعارض: نسخة قديمة / تكرار / حالة لا تسمح",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "مخالفة قاعدة مالية أو لوجستية",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "محاولات كثيرة",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "commissions"
+        ],
+        "summary": "تعديل نسبة عمولة المبيعات من بداية شهر (نسخة سياسة جديدة معتمدة) — تتطلب أيضاً commissions.approve",
+        "operationId": "post_commission-rate",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "rate": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "deductCnCosts": {
+                    "type": "boolean"
+                  },
+                  "from": {
+                    "type": "string",
+                    "enum": [
+                      "this_month",
+                      "next_month"
+                    ]
+                  }
+                },
+                "required": [
+                  "rate"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "x-auth": "staff",
+        "x-permissions-any-of": [
+          "commissions.manage"
+        ],
+        "responses": {
+          "200": {
+            "description": "نجاح",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "بيانات غير صالحة (VALIDATION_ERROR) أو خطأ في القاعدة التجارية",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "غير مسجّل الدخول",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ممنوع: صلاحية ناقصة أو 2FA/تغيير كلمة المرور مطلوب",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "غير موجود (أو خارج نطاق المستخدم)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "تعارض: نسخة قديمة / تكرار / حالة لا تسمح",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "مخالفة قاعدة مالية أو لوجستية",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "محاولات كثيرة",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/commission-policies": {
       "get": {
         "tags": [
@@ -21945,6 +22179,9 @@
                         "pattern": "^-?\\d{1,15}(\\.\\d{1,8})?$"
                       }
                     ]
+                  },
+                  "deductCnCosts": {
+                    "type": "boolean"
                   },
                   "notes": {
                     "anyOf": [

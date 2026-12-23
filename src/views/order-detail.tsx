@@ -11,7 +11,7 @@ import { Icon } from '@/ui/icons';
 import { ActionButton, Alert, Badge, Card, CopyButton, Empty, ErrorState, KV, Loading, MenuButton, Money, PageHead, Phone, Ref, StatusBadge, Tabs } from '@/ui/kit';
 import {
   ADJUSTMENT_KIND, ADJUSTMENT_STATUS, APPROVAL, COUNTRY, DELIVERY_STATUS, DISPUTE_STATUS, EXCEPTION_STATUS, EXCEPTION_TYPE, NOTIFY_STATUS, ORDER_STATUS, PACKAGE_STATUS,
-  PAYMENT_KIND, PAYMENT_METHOD, PAYMENT_STATUS, PRIORITY, SERVICE_TYPE, SHIPPING_METHOD_LONG, SOURCE, flag, label, optionsOf,
+  PAYMENT_KIND, PAYMENT_METHOD, PAYMENT_STATUS, PRIORITY, SERVICE_TYPE, SHIPPING_METHOD_LONG, SOURCE, flag, label, optionsOf, SHIP_FROM,
 } from '@/ui/labels';
 import { useConfirm } from '@/ui/modal';
 import { useUserOptions } from '@/ui/refs';
@@ -534,7 +534,26 @@ export function OrderDetailView({ id }: { id: string }) {
             {fin.commissionGpUsd != null && o.serviceType !== 'shipping_only' && (
               <>
                 <hr style={{ margin: '.8rem 0' }} />
-                <KV rows={[['ربح الموظف للعمولة (البيع − سعر الموقع)', <Money key="cg" v={fin.commissionGpUsd} cur="USD" strong />]]} />
+                <KV
+                  rows={[
+                    ...(fin.commissionCosts
+                      ? ([
+                          ['البيع − سعر الشراء من الموقع', <Money key="cb" v={fin.commissionBeforeCostsUsd} cur="USD" />],
+                          ['خصم الشحن والجمارك والتوصيل', <Money key="cc" v={fin.commissionCosts.totalUsd} cur="USD" />],
+                        ] as [string, ReactNode][])
+                      : []),
+                    [fin.commissionCosts ? 'ربح الموظف للعمولة' : 'ربح الموظف للعمولة (البيع − سعر الشراء من الموقع)', <Money key="cg" v={fin.commissionGpUsd} cur="USD" strong />],
+                  ]}
+                />
+                {fin.commissionCosts && (Number(fin.commissionCosts.totalUsd) === 0 || fin.commissionCosts.pending > 0 || fin.commissionCosts.shared) && (
+                  <p className="small" style={{ color: 'var(--amber-ink)', marginBottom: 0 }}>
+                    {fin.commissionCosts.shared
+                      ? 'الطلب في شحنة مشتركة: سجّل حصته من الشحن والجمارك كمصروف على الطلب نفسه لتُخصم.'
+                      : fin.commissionCosts.pending > 0
+                        ? `${fmtNum(fin.commissionCosts.pending)} مصروف بانتظار الاعتماد ولم يُخصم بعد.`
+                        : 'لم تُسجَّل بعد مصاريف شحن أو جمارك أو توصيل لهذا الطلب، والرقم سينقص بعد تسجيلها.'}
+                  </p>
+                )}
                 {Number(fin.itemsWithoutSitePrice) > 0 && (
                   <p className="small" style={{ color: 'var(--amber-ink)', marginBottom: 0 }}>{fmtNum(fin.itemsWithoutSitePrice)} بند بلا سعر موقع: تُحسب عمولته على تكلفة الشراء الفعلية.</p>
                 )}
@@ -566,7 +585,7 @@ export function OrderDetailView({ id }: { id: string }) {
               rows={[
                 ['الخدمة', label(SERVICE_TYPE, o.serviceType)],
                 ['المصدر', label(SOURCE, o.source)],
-                ['بلد الشراء', o.purchaseCountry ? `${flag(o.purchaseCountry)} ${COUNTRY[o.purchaseCountry] ?? o.purchaseCountry}` : '—'],
+                ['مستودع الشحن', o.purchaseCountry ? `${flag(o.purchaseCountry)} ${SHIP_FROM[o.purchaseCountry] ?? COUNTRY[o.purchaseCountry] ?? o.purchaseCountry}` : '—'],
                 ['الشحن', label(SHIPPING_METHOD_LONG, o.shippingMethod)],
                 ['العملة', <span key="c" className="ltr">{cur}{cur !== 'USD' ? ` · ${fmtNum(o.fxRate, 4)} لكل 1$` : ''}</span>],
                 ['الوصول المتوقع', o.etaFrom && o.etaTo ? `${fmtDate(o.etaFrom)} – ${fmtDate(o.etaTo)}` : o.expectedAt ? fmtDate(o.expectedAt) : '—'],
@@ -589,9 +608,10 @@ export function OrderDetailView({ id }: { id: string }) {
         open={editDlg.isOpen}
         title="تعديل بيانات الطلب"
         onClose={editDlg.close}
-        initial={{ governorate: o.governorate ?? '', address: o.address ?? '', depositRequired: String(Number(o.depositRequired)), customerNotes: o.customerNotes ?? '', internalNotes: o.internalNotes ?? '', shippingMethod: o.shippingMethod ?? 'fast', serviceType: o.serviceType }}
+        initial={{ governorate: o.governorate ?? '', address: o.address ?? '', depositRequired: String(Number(o.depositRequired)), customerNotes: o.customerNotes ?? '', internalNotes: o.internalNotes ?? '', shippingMethod: o.shippingMethod ?? 'fast', serviceType: o.serviceType, purchaseCountry: o.purchaseCountry ?? '' }}
         fields={[
           { name: 'serviceType', label: 'نوع الخدمة', type: 'select', options: optionsOf(SERVICE_TYPE), required: true },
+          { name: 'purchaseCountry', label: 'مستودع الشحن', type: 'select', required: true, hint: 'يحدّد طريقة حساب العمولة', options: [...Object.entries(SHIP_FROM).map(([value, l]) => ({ value, label: l })), ...(o.purchaseCountry && !SHIP_FROM[o.purchaseCountry] ? [{ value: o.purchaseCountry, label: COUNTRY[o.purchaseCountry] ?? o.purchaseCountry }] : [])] },
           { name: 'shippingMethod', label: 'طريقة الشحن', type: 'select', options: optionsOf(SHIPPING_METHOD_LONG), required: true },
           { name: 'governorate', label: 'المحافظة', type: 'select', options: s.list('orders.governorates').map((g) => ({ value: g, label: g })) },
           { name: 'address', label: 'العنوان', type: 'text' },
@@ -705,7 +725,7 @@ export function OrderDetailView({ id }: { id: string }) {
           { name: 'name', label: 'المنتج', type: 'text', required: true, span: 2 },
           { name: 'qty', label: 'الكمية', type: 'number', required: true },
           { name: 'sellUnitPrice', label: `سعر البيع (${cur})`, type: 'number', required: true },
-          { name: 'sitePrice', label: 'سعر الشراء من الموقع', type: 'money', currencyName: 'siteCurrency', currencies: s.list('finance.currencies', ['USD']), hint: 'تُحسب عمولة الموظف من الفرق بين سعر البيع وهذا السعر' },
+          { name: 'sitePrice', label: 'سعر الشراء من الموقع', type: 'money', currencyName: 'siteCurrency', currencies: s.list('finance.currencies', ['USD']), required: itemDlg.value?.sitePrice != null, hint: 'تُحسب عمولة الموظف من الفرق بين سعر البيع وهذا السعر' },
           { name: 'url', label: 'رابط المنتج', type: 'text', ltr: true, span: 2 },
         ]}
         onSubmit={async (v) => {

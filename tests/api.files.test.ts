@@ -25,7 +25,7 @@ beforeAll(async () => {
   const o = ok(
     await c.sales.post('/orders', {
       newCustomer: { fullName: 'عميل المرفقات', phone: '0955 111 222' }, serviceType: 'retail', purchaseCountry: 'AE', shippingMethod: 'fast', currency: 'USD', depositRequired: '10',
-      items: [{ name: 'منتج', qty: 1, sellUnitPrice: '50' }], submit: true,
+      items: [{ name: 'منتج', qty: 1, sellUnitPrice: '50', sitePrice: '30' }], submit: true,
     }),
     201,
   );

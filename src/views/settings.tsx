@@ -3,11 +3,12 @@ import { useMemo } from 'react';
 import { useUrlParams } from '@/ui/hooks';
 import { Empty, PageHead, Tabs } from '@/ui/kit';
 import { useSession } from '@/ui/session';
+import { CommissionRateTab } from './commission-rate';
 import { ImportsTab } from './imports';
 import { RegistryTab } from './settings-registry';
 import { ExpenseCategoriesTab, NotificationsTab, SystemTab, TaskRulesTab } from './settings-ops';
 
-type Tab = 'policies' | 'tasks' | 'notifications' | 'expenses' | 'imports' | 'system';
+type Tab = 'policies' | 'commission' | 'tasks' | 'notifications' | 'expenses' | 'imports' | 'system';
 
 /**
  * /app/settings — everything an administrator may change without touching code: commercial and operational policies,
@@ -20,6 +21,7 @@ export function SettingsView() {
     () =>
       [
         { key: 'policies' as const, label: 'السياسات والإعدادات', show: s.can('settings.manage') },
+        { key: 'commission' as const, label: 'نسبة العمولة', show: s.canAny('commissions.manage', 'commissions.approve') },
         { key: 'tasks' as const, label: 'قواعد المهام', show: s.canAny('tasks.manage', 'settings.manage') },
         { key: 'notifications' as const, label: 'الإشعارات والرسائل', show: s.canAny('notifications.view', 'settings.manage') },
         { key: 'expenses' as const, label: 'فئات المصاريف', show: s.can('settings.manage') },
@@ -46,6 +48,7 @@ export function SettingsView() {
       <PageHead title="الإعدادات" sub="السياسات التجارية، قواعد المهام، قوالب الرسائل، فئات المصاريف واستيراد البيانات — كلها قابلة للتعديل دون تغيير الكود" />
       <Tabs tabs={tabs} value={tab} onChange={go} label="أقسام الإعدادات" />
       {tab === 'policies' && <RegistryTab />}
+      {tab === 'commission' && <CommissionRateTab />}
       {tab === 'tasks' && <TaskRulesTab />}
       {tab === 'notifications' && <NotificationsTab />}
       {tab === 'expenses' && <ExpenseCategoriesTab />}

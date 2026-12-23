@@ -47,7 +47,7 @@ export function PeriodBar({ range, country, service, sales, extra }: { range?: {
         <label className="row-nowrap small muted">من <DateInput value={from || range?.from || ''} onChange={(v) => u.set({ from: v })} style={{ width: 140 }} /></label>
         <label className="row-nowrap small muted">إلى <DateInput value={to || range?.to || ''} onChange={(v) => u.set({ to: v })} style={{ width: 140 }} /></label>
         {country && (
-          <Select aria-label="بلد الشراء" value={u.get('country')} onChange={(v) => u.set({ country: v })} placeholder="كل البلدان" options={s.list('orders.purchase_countries').map((c) => ({ value: c, label: COUNTRY[c] ?? c }))} style={{ width: 130 }} />
+          <Select aria-label="مستودع الشحن" value={u.get('country')} onChange={(v) => u.set({ country: v })} placeholder="كل البلدان" options={s.list('orders.purchase_countries').map((c) => ({ value: c, label: COUNTRY[c] ?? c }))} style={{ width: 130 }} />
         )}
         {service && <Select aria-label="نوع الخدمة" value={u.get('service')} onChange={(v) => u.set({ service: v })} placeholder="كل الخدمات" options={optionsOf(SERVICE_TYPE)} style={{ width: 125 }} />}
         {sales && (

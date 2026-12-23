@@ -141,7 +141,7 @@ describe('commercial policies are editable from the admin panel — no code chan
 
   it('a commercial rule really changes behaviour: raising the deposit rule changes what an order needs', async () => {
     const mk = async (dep: string) =>
-      ok(await c.sales.post('/orders', { newCustomer: { fullName: 'عميل سياسة ' + dep, phone: '09' + String(Math.floor(10000000 + Math.random() * 89999999)) }, serviceType: 'retail', purchaseCountry: 'AE', shippingMethod: 'fast', currency: 'USD', depositRequired: dep, items: [{ name: 'س', qty: 1, sellUnitPrice: '100' }], submit: true }), 201);
+      ok(await c.sales.post('/orders', { newCustomer: { fullName: 'عميل سياسة ' + dep, phone: '09' + String(Math.floor(10000000 + Math.random() * 89999999)) }, serviceType: 'retail', purchaseCountry: 'AE', shippingMethod: 'fast', currency: 'USD', depositRequired: dep, items: [{ name: 'س', qty: 1, sellUnitPrice: '100', sitePrice: '60' }], submit: true }), 201);
     const a = await mk('10');
     ok(await c.admin.put('/settings/orders.require_deposit_to_confirm', { value: false }));
     const b = await mk('10');

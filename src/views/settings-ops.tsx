@@ -450,6 +450,7 @@ interface Cat {
   name_ar: string;
   suggested_owner: 'order' | 'shipment' | 'general';
   is_active: boolean;
+  deduct_from_commission: boolean;
   sort: number;
 }
 
@@ -471,6 +472,7 @@ export function ExpenseCategoriesTab() {
   const cols: LCol<Cat>[] = [
     { key: 'name', header: 'الفئة', primary: true, sort: (c) => c.name_ar, cell: (c) => <b>{c.name_ar}</b> },
     { key: 'owner', header: 'المالك المقترح للمصروف', sort: (c) => c.suggested_owner, cell: (c) => OWNER_TYPE[c.suggested_owner] ?? c.suggested_owner },
+    { key: 'commission', header: 'تُخصم من عمولة طلبات الصين', cell: (c) => (c.deduct_from_commission ? <Badge tone="blue">تُخصم</Badge> : <span className="faint">لا</span>) },
     { key: 'key', header: 'المفتاح', hideOnMobile: true, cell: (c) => <span className="ltr faint small">{c.key}</span> },
     { key: 'active', header: 'الحالة', cell: (c) => <Badge tone={c.is_active ? 'green' : 'gray'}>{c.is_active ? 'مفعّلة' : 'معطّلة'}</Badge>, nowrap: true },
     {
@@ -502,17 +504,18 @@ export function ExpenseCategoriesTab() {
         </button>
       </div>
       <LocalTable rows={rows} columns={cols} rowKey={(c) => c.id} emptyTitle="لا توجد فئات" />
-      <FormModal<{ name: string; suggestedOwner: string }>
+      <FormModal<{ name: string; suggestedOwner: string; deduct: string }>
         open={edit !== null}
         title={edit === 'new' ? 'فئة مصاريف جديدة' : 'تعديل فئة المصاريف'}
-        initial={{ name: edit && edit !== 'new' ? edit.name_ar : '', suggestedOwner: edit && edit !== 'new' ? edit.suggested_owner : 'general' }}
+        initial={{ name: edit && edit !== 'new' ? edit.name_ar : '', suggestedOwner: edit && edit !== 'new' ? edit.suggested_owner : 'general', deduct: edit && edit !== 'new' && edit.deduct_from_commission ? 'yes' : 'no' }}
         fields={[
           { name: 'name', label: 'اسم الفئة', required: true, span: 2, maxLength: 120 },
           { name: 'suggestedOwner', label: 'المالك المقترح', type: 'select', required: true, span: 2, options: optionsOf(OWNER_TYPE) },
+          { name: 'deduct', label: 'تُخصم من ربح المندوب في طلبات مستودع الصين؟', type: 'select', required: true, span: 2, options: [{ value: 'yes', label: 'نعم، تُخصم قبل حساب العمولة' }, { value: 'no', label: 'لا' }] },
         ]}
         onClose={() => setEdit(null)}
         onSubmit={async (v) => {
-          await api.post('/expense-categories', { ...(edit && edit !== 'new' ? { id: edit.id } : {}), name: v.name, suggestedOwner: v.suggestedOwner });
+          await api.post('/expense-categories', { ...(edit && edit !== 'new' ? { id: edit.id } : {}), name: v.name, suggestedOwner: v.suggestedOwner, deductFromCommission: v.deduct === 'yes' });
           reload();
         }}
       />

@@ -26,7 +26,7 @@ export function OrdersListView() {
     { type: 'select', name: 'status', label: 'الحالة', all: 'كل الحالات', options: optionsOfL(ORDER_STATUS) },
     { type: 'select', name: 'paymentStatus', label: 'الدفع', all: 'كل حالات الدفع', options: optionsOfL(PAYMENT_STATUS) },
     { type: 'select', name: 'serviceType', label: 'الخدمة', all: 'كل الخدمات', options: optionsOf(SERVICE_TYPE) },
-    { type: 'select', name: 'country', label: 'بلد الشراء', all: 'كل البلدان', options: s.list('orders.purchase_countries', ['AE', 'CN']).map((c) => ({ value: c, label: `${flag(c)} ${COUNTRY[c] ?? c}` })) },
+    { type: 'select', name: 'country', label: 'مستودع الشحن', all: 'كل البلدان', options: s.list('orders.purchase_countries', ['AE', 'CN']).map((c) => ({ value: c, label: `${flag(c)} ${COUNTRY[c] ?? c}` })) },
     { type: 'select', name: 'shippingMethod', label: 'الشحن', all: 'كل طرق الشحن', options: optionsOf(SHIPPING_METHOD) },
     ...(canAll ? ([{ type: 'select', name: 'salesId', label: 'موظف المبيعات', all: 'كل الموظفين', options: users.options }] as FilterDef[]) : []),
     { type: 'date', name: 'from', label: 'من' },

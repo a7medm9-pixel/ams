@@ -7,6 +7,10 @@ export interface Tier {
 }
 export type CommissionMethod = 'whole' | 'marginal';
 
+/** One rate for every profit level — what a new installation starts with (editable from the settings). */
+export const DEFAULT_TIERS: Tier[] = [{ above: 0, rate: 0.2 }];
+
+/** The tiered example of the original specification (§9); still supported, no longer the default. */
 export const REFERENCE_TIERS: Tier[] = [
   { above: 0, rate: 0.15 },
   { above: 500, rate: 0.18 },

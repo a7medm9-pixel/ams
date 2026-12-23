@@ -35,7 +35,7 @@ async function awaitingDepositOrder(by = w.sales) {
   const o = await createOrder(by, {
     newCustomer: { fullName: 'عميل عربون', phone: phone() },
     serviceType: 'retail', purchaseCountry: 'AE', shippingMethod: 'fast', currency: 'USD', depositRequired: '30',
-    governorate: 'دمشق', address: 'المزة', items: [{ name: 'سماعة', qty: 1, sellUnitPrice: '100' }], submit: true,
+    governorate: 'دمشق', address: 'المزة', items: [{ name: 'سماعة', qty: 1, sellUnitPrice: '100', sitePrice: '60' }], submit: true,
   });
   return o;
 }
@@ -122,7 +122,7 @@ describe('smart tasks — creation, de-duplication, automatic closing', () => {
   it('draft_stale uses the editable threshold: changing the rule parameter changes the outcome without any code change', async () => {
     const d = await createOrder(w.sales, {
       newCustomer: { fullName: 'مسودة', phone: phone() }, serviceType: 'retail', purchaseCountry: 'AE', shippingMethod: 'fast', currency: 'USD', depositRequired: '0',
-      governorate: 'دمشق', address: 'x', items: [{ name: 'منتج', qty: 1, sellUnitPrice: '10' }], submit: false,
+      governorate: 'دمشق', address: 'x', items: [{ name: 'منتج', qty: 1, sellUnitPrice: '10', sitePrice: '6' }], submit: false,
     });
     const key = `draft_stale:${d.id}`;
     await runTaskRules(w.db, later(23));

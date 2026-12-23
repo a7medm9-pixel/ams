@@ -212,6 +212,73 @@ export async function loadOrderSlices(q: Queryable, orderIds: string[], fin?: Ma
   return out;
 }
 
+/** Orders shipped from this warehouse country have a known cost per order, so the commission may deduct it. */
+export const NET_COMMISSION_COUNTRY = 'CN';
+
+export interface CommissionCosts {
+  /** approved shipping / customs / delivery expenses that belong to this order alone */
+  totalUsd: Dec;
+  /** the same amount by shipment (UNASSIGNED = recorded on the order without a shipment) */
+  byShipment: Map<string, Dec>;
+  /** deductible expenses still waiting for approval (not deducted yet) */
+  pending: number;
+  /** the order travels in a shipment shared with other orders whose own cost cannot be deducted (never divided among orders) */
+  sharedShipmentCost: boolean;
+}
+
+/**
+ * Costs deducted from the commission basis, for the China-warehouse orders among `orderIds` (other orders are absent from the map).
+ * An order carries its own expenses plus those of shipments that carry nothing but this order.
+ */
+export async function loadCommissionCosts(q: Queryable, orderIds: string[]): Promise<Map<string, CommissionCosts>> {
+  const out = new Map<string, CommissionCosts>();
+  if (!orderIds.length) return out;
+  const ids = (await q.query<{ id: string }>('SELECT id FROM orders WHERE id = ANY($1::uuid[]) AND purchase_country = $2', [orderIds, NET_COMMISSION_COUNTRY])).rows.map((r) => r.id);
+  if (!ids.length) return out;
+  for (const id of ids) out.set(id, { totalUsd: ZERO, byShipment: new Map(), pending: 0, sharedShipmentCost: false });
+  const carried = (
+    await q.query<{ shipment_id: string; order_id: string }>(
+      `WITH mine AS (
+         SELECT DISTINCT sp.shipment_id FROM order_items oi JOIN package_items pi ON pi.order_item_id = oi.id
+           JOIN shipment_packages sp ON sp.package_id = pi.package_id AND (sp.active OR sp.end_reason IN ('received','missing'))
+           JOIN shipments s ON s.id = sp.shipment_id AND s.status <> 'cancelled'
+          WHERE oi.order_id = ANY($1::uuid[]))
+       SELECT DISTINCT sp.shipment_id, oi.order_id FROM mine JOIN shipment_packages sp ON sp.shipment_id = mine.shipment_id AND (sp.active OR sp.end_reason IN ('received','missing'))
+         JOIN package_items pi ON pi.package_id = sp.package_id JOIN order_items oi ON oi.id = pi.order_item_id`,
+      [ids],
+    )
+  ).rows;
+  const ordersOf = new Map<string, string[]>();
+  for (const r of carried) ordersOf.set(r.shipment_id, [...(ordersOf.get(r.shipment_id) ?? []), r.order_id]);
+  const exp = (
+    await q.query<{ order_id: string | null; shipment_id: string | null; usd: string; status: string }>(
+      `SELECT e.owner_order_id AS order_id, COALESCE(e.owner_shipment_id, e.slice_shipment_id) AS shipment_id, e.usd_amount::text AS usd, e.status
+         FROM expenses e JOIN expense_categories ec ON ec.id = e.category_id AND ec.deduct_from_commission
+        WHERE e.status IN ('approved','pending') AND (e.owner_order_id = ANY($1::uuid[]) OR e.owner_shipment_id = ANY($2::uuid[]))`,
+      [ids, [...ordersOf.keys()]],
+    )
+  ).rows;
+  for (const e of exp) {
+    const carriedBy = e.order_id ? [e.order_id] : ordersOf.get(e.shipment_id!) ?? [];
+    if (carriedBy.length !== 1) {
+      for (const o of carriedBy) if (out.has(o)) out.get(o)!.sharedShipmentCost = true;
+      continue;
+    }
+    const c = out.get(carriedBy[0]);
+    if (!c) continue;
+    if (e.status === 'pending') c.pending += 1;
+    else {
+      const key = e.shipment_id ?? UNASSIGNED;
+      c.byShipment.set(key, (c.byShipment.get(key) ?? ZERO).plus(D(e.usd)));
+    }
+  }
+  for (const c of out.values()) {
+    for (const [k, v] of c.byShipment) c.byShipment.set(k, v.toDecimalPlaces(2));
+    c.totalUsd = sum([...c.byShipment.values()]);
+  }
+  return out;
+}
+
 export interface ShipmentFinance {
   shipmentId: string;
   method: CostMethod;

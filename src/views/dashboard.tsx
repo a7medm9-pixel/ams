@@ -81,7 +81,7 @@ export function DashboardView() {
           <label className="row-nowrap small muted">إلى <DateInput value={to || range?.to || ''} onChange={(v) => u.set({ to: v })} style={{ width: 150 }} /></label>
           {data?.scope !== 'mine' && (
             <>
-              <Select aria-label="بلد الشراء" value={country} onChange={(v) => u.set({ country: v })} placeholder="كل البلدان" options={s.list('orders.purchase_countries').map((c) => ({ value: c, label: COUNTRY[c] ?? c }))} style={{ width: 150 }} />
+              <Select aria-label="مستودع الشحن" value={country} onChange={(v) => u.set({ country: v })} placeholder="كل البلدان" options={s.list('orders.purchase_countries').map((c) => ({ value: c, label: COUNTRY[c] ?? c }))} style={{ width: 150 }} />
               <Select aria-label="نوع الخدمة" value={service} onChange={(v) => u.set({ service: v })} placeholder="كل الخدمات" options={optionsOf(SERVICE_TYPE)} style={{ width: 140 }} />
             </>
           )}

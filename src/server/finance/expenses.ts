@@ -260,16 +260,16 @@ export async function listExpenses(ctx: Ctx, f: ExpenseFilters = {}) {
 
 export async function listExpenseCategories(ctx: Ctx, includeInactive = false) {
   if (!ctx.actor) throw forbidden();
-  return (await reader(ctx).query('SELECT id, key, name_ar, suggested_owner, is_active, sort FROM expense_categories WHERE ($1::boolean OR is_active) ORDER BY sort, name_ar', [includeInactive])).rows;
+  return (await reader(ctx).query('SELECT id, key, name_ar, suggested_owner, is_active, deduct_from_commission, sort FROM expense_categories WHERE ($1::boolean OR is_active) ORDER BY sort, name_ar', [includeInactive])).rows;
 }
 
-export async function saveExpenseCategory(ctx: Ctx, input: { id?: string; key?: string; name: string; suggestedOwner: 'order' | 'shipment' | 'general'; isActive?: boolean }) {
+export async function saveExpenseCategory(ctx: Ctx, input: { id?: string; key?: string; name: string; suggestedOwner: 'order' | 'shipment' | 'general'; isActive?: boolean; deductFromCommission?: boolean }) {
   assertCan(ctx, 'settings.manage');
   const name = input.name.trim();
   if (name.length < 2) throw badRequest('INVALID_NAME', 'اسم الفئة قصير جداً');
   return inTx(ctx, async (tx, c) => {
     if (input.id) {
-      const before = (await tx.query<any>('SELECT name_ar, suggested_owner, is_active FROM expense_categories WHERE id = $1 FOR UPDATE', [input.id])).rows[0];
+      const before = (await tx.query<any>('SELECT name_ar, suggested_owner, is_active, deduct_from_commission FROM expense_categories WHERE id = $1 FOR UPDATE', [input.id])).rows[0];
       if (!before) throw notFound('فئة المصاريف');
       if ((await tx.query('SELECT 1 FROM expense_categories WHERE lower(name_ar) = lower($1) AND id <> $2', [name, input.id])).rowCount) throw conflict('CATEGORY_EXISTS', 'توجد فئة بنفس الاسم');
       if (before.is_active && input.isActive === false) {
@@ -277,8 +277,8 @@ export async function saveExpenseCategory(ctx: Ctx, input: { id?: string; key?: 
         const others = (await tx.query<{ n: number }>('SELECT count(*)::int AS n FROM expense_categories WHERE is_active AND id <> $1', [input.id])).rows[0].n;
         if (!others) throw conflict('LAST_CATEGORY', 'لا يمكن تعطيل آخر فئة مصاريف فعّالة');
       }
-      await tx.query('UPDATE expense_categories SET name_ar = $2, suggested_owner = $3, is_active = COALESCE($4, is_active) WHERE id = $1', [input.id, name, input.suggestedOwner, input.isActive ?? null]);
-      await audit(c, { action: 'expense_category.update', entityType: 'expense_categories', entityId: input.id, before, after: { name_ar: name, suggested_owner: input.suggestedOwner, is_active: input.isActive ?? before.is_active } });
+      await tx.query('UPDATE expense_categories SET name_ar = $2, suggested_owner = $3, is_active = COALESCE($4, is_active), deduct_from_commission = COALESCE($5, deduct_from_commission) WHERE id = $1', [input.id, name, input.suggestedOwner, input.isActive ?? null, input.deductFromCommission ?? null]);
+      await audit(c, { action: 'expense_category.update', entityType: 'expense_categories', entityId: input.id, before, after: { name_ar: name, suggested_owner: input.suggestedOwner, is_active: input.isActive ?? before.is_active, deduct_from_commission: input.deductFromCommission ?? before.deduct_from_commission } });
       return { id: input.id };
     }
     // Arabic names have no Latin slug: such categories get a random key; uniqueness is judged by the NAME people see
@@ -286,8 +286,8 @@ export async function saveExpenseCategory(ctx: Ctx, input: { id?: string; key?: 
     const taken = (await tx.query('SELECT 1 FROM expense_categories WHERE key = $1 OR lower(name_ar) = lower($2)', [key, name])).rowCount;
     if (taken) throw conflict('CATEGORY_EXISTS', 'توجد فئة بنفس الاسم — اختر اسماً مختلفاً');
     const r = await tx.query<{ id: string }>(
-      'INSERT INTO expense_categories(key, name_ar, suggested_owner, sort) VALUES ($1,$2,$3,(SELECT COALESCE(MAX(sort),0)+1 FROM expense_categories)) RETURNING id',
-      [key, name, input.suggestedOwner],
+      'INSERT INTO expense_categories(key, name_ar, suggested_owner, deduct_from_commission, sort) VALUES ($1,$2,$3,$4,(SELECT COALESCE(MAX(sort),0)+1 FROM expense_categories)) RETURNING id',
+      [key, name, input.suggestedOwner, input.deductFromCommission ?? false],
     );
     await audit(c, { action: 'expense_category.create', entityType: 'expense_categories', entityId: r.rows[0].id, after: { key, name_ar: name, suggested_owner: input.suggestedOwner } });
     return { id: r.rows[0].id };

@@ -1,3 +1,4 @@
+import { REFERENCE_TIERS } from '@/server/finance/commission';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { approvePolicy, approveRun, generateRun } from '@/server/finance/commissions';
 import { recordPayment } from '@/server/finance/payments';
@@ -28,6 +29,8 @@ beforeAll(async () => {
   supplier = await mkSupplier(w);
   month = (await one<{ m: string }>("SELECT to_char(now() AT TIME ZONE 'Asia/Damascus', 'YYYY-MM') AS m")).m;
   policyId = (await one<{ id: string }>('SELECT id FROM commission_policies LIMIT 1')).id;
+  // the specification's tiered example, computed on the gross profit of every order: still a valid policy
+  await w.db.query('UPDATE commission_policies SET tiers = $1::jsonb, deduct_cn_costs = false', [JSON.stringify(REFERENCE_TIERS)]);
 
   // UAE grouped shipment of the specification (§7.3): sales 445, purchase 285, GP 160, shared costs 90
   const spec = [['40', '65'], ['100', '140'], ['25', '45'], ['70', '110'], ['50', '85']];
@@ -300,7 +303,7 @@ describe('customers report', () => {
     await w.db.query("UPDATE orders SET created_at = now() - interval '90 days' WHERE id = $1", [cnOrder.orderId]);
     await createOrder(w.sales2, {
       customerId: cnOrder.customerId, serviceType: 'retail', purchaseCountry: 'CN', shippingMethod: 'slow', currency: 'USD', depositRequired: '0',
-      governorate: 'دمشق', address: 'x', items: [{ name: 'قطعة', qty: 1, sellUnitPrice: '30' }], submit: true,
+      governorate: 'دمشق', address: 'x', items: [{ name: 'قطعة', qty: 1, sellUnitPrice: '30', sitePrice: '20' }], submit: true,
     });
     const second = await customersReport(w.admin, {});
     expect(second).toMatchObject({ newCustomers: 6, repeatCustomers: 1, activeCustomers: 7, repeatRatePct: '14.3' });

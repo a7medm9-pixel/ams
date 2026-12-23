@@ -16,7 +16,7 @@ beforeAll(async () => {
   const o = ok(
     await c.sales.post('/orders', {
       newCustomer: { fullName: 'عميل سري الاسم', phone: '0944 777 123' }, serviceType: 'retail', purchaseCountry: 'AE', shippingMethod: 'fast', currency: 'USD', depositRequired: '10',
-      items: [{ name: 'حقيبة جلد', qty: 3, sellUnitPrice: '90' }, { name: 'محفظة', qty: 1, sellUnitPrice: '40' }], submit: true,
+      items: [{ name: 'حقيبة جلد', qty: 3, sellUnitPrice: '90', sitePrice: '50' }, { name: 'محفظة', qty: 1, sellUnitPrice: '40', sitePrice: '22' }], submit: true,
     }),
     201,
   );
@@ -77,7 +77,7 @@ describe('GET /packages/expected', () => {
     const o2 = ok(
       await c.sales.post('/orders', {
         customerId: ok(await c.admin.get(`/orders/${S.orderId}`)).customer.id, serviceType: 'retail', purchaseCountry: 'AE', shippingMethod: 'fast', currency: 'USD', depositRequired: '0',
-        items: [{ name: 'عطر', qty: 1, sellUnitPrice: '50' }], submit: true,
+        items: [{ name: 'عطر', qty: 1, sellUnitPrice: '50', sitePrice: '21' }], submit: true,
       }),
       201,
     );

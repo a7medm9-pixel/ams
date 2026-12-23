@@ -25,7 +25,7 @@ describe('order → purchase → warehouse (UAE, individual cost)', () => {
       await c.sales.post('/orders', {
         newCustomer: { fullName: 'سامر العلي', phone: '0944 555 666' },
         serviceType: 'retail', purchaseCountry: 'AE', shippingMethod: 'fast', currency: 'USD', depositRequired: '20',
-        governorate: 'دمشق', address: 'المزة', items: [{ name: 'ساعة ذكية', qty: 1, sellUnitPrice: '100' }], submit: true,
+        governorate: 'دمشق', address: 'المزة', items: [{ name: 'ساعة ذكية', qty: 1, sellUnitPrice: '100', sitePrice: '65' }], submit: true,
       }),
       201,
     );

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import {
   approveRun, generateRun, getPolicy, getRun, listPolicies, listRuns, markRunPaid, myCommissions, newPolicyVersion, previewRun,
-  retirePolicy, savePolicy, simulate, voidRun, approvePolicy, ELIGIBILITY_AR,
+  getCommissionRate, retirePolicy, savePolicy, setCommissionRate, simulate, voidRun, approvePolicy, ELIGIBILITY_AR,
 } from '../../finance/commissions';
 import {
   adjustExpense, approveExpense, listExpenseCategories, listExpenses, recordExpense, saveExpenseCategory, updatePendingExpense, voidExpense,
@@ -93,7 +93,7 @@ export const financeRoutes: AnyRoute[] = [
   }),
   route({
     method: 'POST', path: '/expense-categories', tag: 'finance', summary: 'إضافة/تعديل فئة مصاريف', auth: 'staff', perm: ['settings.manage'], success: 201,
-    input: body({ id: id.optional(), key: str(40).optional(), name: str(120).min(2), suggestedOwner: z.enum(['order', 'shipment', 'general']), isActive: z.boolean().optional() }),
+    input: body({ id: id.optional(), key: str(40).optional(), name: str(120).min(2), suggestedOwner: z.enum(['order', 'shipment', 'general']), isActive: z.boolean().optional(), deductFromCommission: z.boolean().optional() }),
     handler: async ({ ctx, input }) => saveExpenseCategory(ctx, input),
   }),
 
@@ -145,6 +145,15 @@ export const financeRoutes: AnyRoute[] = [
 
   // ── commissions ──
   route({
+    method: 'GET', path: '/commission-rate', tag: 'commissions', summary: 'نسبة عمولة المبيعات السارية (كما تظهر في الإعدادات)', auth: 'staff', perm: ['commissions.manage', 'commissions.approve', 'commissions.view_all'],
+    handler: async ({ ctx }) => getCommissionRate(ctx),
+  }),
+  route({
+    method: 'POST', path: '/commission-rate', tag: 'commissions', summary: 'تعديل نسبة عمولة المبيعات من بداية شهر (نسخة سياسة جديدة معتمدة) — تتطلب أيضاً commissions.approve', auth: 'staff', perm: ['commissions.manage'],
+    input: body({ rate: z.number().min(0).max(1), deductCnCosts: z.boolean().optional(), from: z.enum(['this_month', 'next_month']).optional() }),
+    handler: async ({ ctx, input }) => setCommissionRate(ctx, input),
+  }),
+  route({
     method: 'GET', path: '/commission-policies', tag: 'commissions', summary: 'سياسات العمولة (قابلة للتعديل دون تغيير الكود)', auth: 'staff', perm: ['commissions.manage', 'commissions.approve', 'commissions.view_all'],
     handler: async ({ ctx }) => listPolicies(ctx),
   }),
@@ -153,7 +162,7 @@ export const financeRoutes: AnyRoute[] = [
     input: body({
       id: id.optional(), name: str(120).min(2), effectiveFrom: day, effectiveTo: day.nullable().optional(), calcMethod: z.enum(['whole', 'marginal']),
       eligibility: z.enum(Object.keys(ELIGIBILITY_AR) as [keyof typeof ELIGIBILITY_AR, ...(keyof typeof ELIGIBILITY_AR)[]]), tiers,
-      deliveryIndividualUsd: money, deliveryWholesaleMaxUsd: money, notes: note.nullable().optional(),
+      deliveryIndividualUsd: money, deliveryWholesaleMaxUsd: money, deductCnCosts: z.boolean().optional(), notes: note.nullable().optional(),
     }),
     handler: async ({ ctx, input }) => savePolicy(ctx, input),
   }),
