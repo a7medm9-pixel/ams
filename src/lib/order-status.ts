@@ -164,6 +164,9 @@ export function deriveOrderStatus(input: OrderUnitsInput): DerivedStatus {
   return { status, total, delivered, byStage, reached, partial: distinct > 1, complete: status === 'delivered' };
 }
 
+/** The customer's own answer on the approval link: not asked yet, approved, asked for a change, void because the order changed, or skipped by management. */
+export type ConsentState = 'none' | 'approved' | 'changes' | 'stale' | 'waived';
+
 /** "Required action" shown in the staff order list (spec §12). */
 export function requiredAction(o: {
   status: OrderStatus;
@@ -171,9 +174,17 @@ export function requiredAction(o: {
   remainingUsd: number | null;
   paused?: boolean;
   hasOpenException?: boolean;
+  /** the customer's approval, only when it is still needed or was given and the order is not confirmed yet */
+  consent?: { needed: boolean; state: ConsentState; valid: boolean } | null;
 }): string {
   if (o.paused) return 'الطلب متوقف مؤقتاً — راجع السبب';
   if (o.hasOpenException) return 'حالة استثنائية مفتوحة — معالجة';
+  if (o.consent?.needed) {
+    if (o.consent.state === 'changes') return 'الزبون طلب تعديلاً — راجع ملاحظته';
+    if (o.consent.state === 'stale') return 'تغيّر الطلب — أعد إرساله للزبون ليوافق';
+    return 'بانتظار موافقة الزبون';
+  }
+  if (o.consent?.valid && o.status === 'received') return 'الزبون وافق — جاهز للتأكيد';
   switch (o.status) {
     case 'draft':
       return 'إكمال المسودة وتأكيد الطلب';

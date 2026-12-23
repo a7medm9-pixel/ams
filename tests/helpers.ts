@@ -18,6 +18,8 @@ export async function testDb(): Promise<Db> {
   const db = base ? await createRealPgDb(base) : await createPgliteDb();
   await migrate(db);
   await seedBase(db);
+  // the customer's approval has its own suite (consent.test.ts), which switches the rule on; the other flows confirm orders directly
+  await db.query("INSERT INTO settings(key, value) VALUES ('orders.require_customer_consent', 'false'::jsonb)");
   return db;
 }
 

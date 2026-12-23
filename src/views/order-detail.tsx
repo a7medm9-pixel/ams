@@ -18,6 +18,7 @@ import { useUserOptions } from '@/ui/refs';
 import { useSession } from '@/ui/session';
 import { useMutation } from '@/ui/forms';
 import { useToast } from '@/ui/toast';
+import { ConsentAlert, ConsentCard, SendApprovalDialog } from './order-consent';
 
 type Tab = 'payments' | 'logistics' | 'timeline' | 'exceptions' | 'files' | 'messages';
 
@@ -56,6 +57,7 @@ export function OrderDetailView({ id }: { id: string }) {
   const qtyDlg = useDisclosure<any>();
   const msgDlg = useDisclosure();
   const trackDlg = useDisclosure();
+  const approvalDlg = useDisclosure();
   const addItemDlg = useDisclosure();
 
   const refreshAll = () => {
@@ -69,8 +71,8 @@ export function OrderDetailView({ id }: { id: string }) {
   if (loading && !data) return <Loading />;
   if (error && !data) return <ErrorState error={error} onRetry={reload} />;
   if (!data) return null;
-  const { order: o, customer: c, items, adjustments, finance: fin, events, exceptions } = data as {
-    order: any; customer: any; items: any[]; adjustments: any[]; finance: any; events: any[]; exceptions: any[];
+  const { order: o, customer: c, items, adjustments, finance: fin, consent, events, exceptions } = data as {
+    order: any; customer: any; items: any[]; adjustments: any[]; finance: any; consent: any; events: any[]; exceptions: any[];
   };
   const cur = o.currency as string;
   const done = !!o.cancelledAt || o.status === 'delivered';
@@ -80,7 +82,20 @@ export function OrderDetailView({ id }: { id: string }) {
   const canProfit = s.can('orders.view_profit');
   const profitVisible = !!fin && (canCost || canProfit);
 
+  /** management exception: go ahead without the customer's answer on the link, with a written reason */
+  const waiveConsent = async () => {
+    const reason = await askReason({ title: 'المتابعة دون موافقة الزبون', message: 'لم يوافق الزبون على الطلب من الرابط. هذا استثناء يُحفظ مع السبب في سجل العمليات.', confirmLabel: 'متابعة باستثناء', placeholder: 'مثلاً: وافق بالهاتف' });
+    if (reason === null) return false;
+    let done = false;
+    await m.run(async () => { await api.post(`/orders/${id}/consents/waive`, { reason }); done = true; }, { ok: 'سُجّل الاستثناء', after: refreshAll });
+    return done;
+  };
+
   const onConfirmOrder = async () => {
+    if (consent?.needed) {
+      if (!s.can('orders.confirm_without_consent')) return void toast.err(consent.state === 'changes' ? 'الزبون طلب تعديلاً على الطلب. عدّله ثم أعد إرساله له.' : 'لا يمكن تأكيد الطلب قبل موافقة الزبون. أرسل له رابط الموافقة أو اطلب الاستثناء من الإدارة.');
+      if (!(await waiveConsent())) return;
+    }
     const needsDeposit = s.cfg['orders.require_deposit_to_confirm'] && Number(o.depositRequired) > 0 && !fin.depositSatisfied;
     if (needsDeposit) {
       if (!s.can('orders.confirm_without_deposit')) {
@@ -157,8 +172,13 @@ export function OrderDetailView({ id }: { id: string }) {
                 إرسال الطلب
               </ActionButton>
             )}
+            {consent?.needed && (
+              <button type="button" className="btn btn-primary" onClick={() => approvalDlg.open()}>
+                <Icon name="send" size={16} /> إرسال للزبون للموافقة
+              </button>
+            )}
             {!o.isDraft && !o.confirmedAt && !o.cancelledAt && s.can('orders.confirm') && (
-              <ActionButton className="btn btn-primary" icon="ok" onClick={onConfirmOrder}>
+              <ActionButton className={`btn ${consent?.needed ? '' : 'btn-primary'}`} icon="ok" onClick={onConfirmOrder}>
                 تأكيد الطلب
               </ActionButton>
             )}
@@ -183,6 +203,7 @@ export function OrderDetailView({ id }: { id: string }) {
       {o.cancelledAt && <Alert tone="danger">أُلغي هذا الطلب في {fmtDateTime(o.cancelledAt)} — السبب: {o.cancelReason}</Alert>}
       {o.paused && <Alert tone="warn">الطلب موقوف مؤقتاً{o.pauseReason ? ` — ${o.pauseReason}` : ''}</Alert>}
       {exceptions?.some((e: any) => e.status === 'open') && <Alert tone="warn" icon="alert">بهذا الطلب {exceptions.filter((e: any) => e.status === 'open').length} مشكلة مفتوحة — راجع تبويب «المشاكل».</Alert>}
+      <ConsentAlert consent={consent} confirmed={!!o.confirmedAt} onWaive={o.confirmedAt && s.can('orders.confirm_without_consent') ? () => void waiveConsent() : undefined} />
       {pendingAdjustments.length > 0 && <Alert tone="info">تعديلات مالية بانتظار الاعتماد: {pendingAdjustments.length}</Alert>}
 
       <div className="grid-2-1" style={{ alignItems: 'start' }}>
@@ -520,6 +541,8 @@ export function OrderDetailView({ id }: { id: string }) {
             />
           </Card>
 
+          {!o.isDraft && <ConsentCard orderId={id} consent={consent} />}
+
           <Card title="المالية">
             <KV
               rows={[
@@ -602,6 +625,7 @@ export function OrderDetailView({ id }: { id: string }) {
 
       <PaymentDialog open={payDlg.isOpen} onClose={payDlg.close} orderId={id} cur={cur} remaining={fin.remaining} after={refreshAll} />
       <TrackingDialog open={trackDlg.isOpen} onClose={trackDlg.close} orderId={id} canRegen={s.can('orders.edit')} />
+      <SendApprovalDialog open={approvalDlg.isOpen} onClose={approvalDlg.close} orderId={id} canSend={s.can('notifications.send')} after={refreshAll} />
       <MessageDialog open={msgDlg.isOpen} onClose={msgDlg.close} orderId={id} after={refreshAll} />
 
       <FormModal

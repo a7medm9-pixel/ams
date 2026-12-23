@@ -94,6 +94,7 @@ describe('permission matrix: every gated mutation × every role that lacks the p
     expect(pub).toEqual([
       'GET /files/:id', 'GET /health', 'GET /public/config', 'GET /public/feedback/:token', 'GET /public/track/:token', 'POST /auth/login', 'POST /auth/logout',
       'POST /auth/reset-password', 'POST /internal/tick', 'POST /public/feedback/:token', 'POST /public/logout', 'POST /public/otp/request', 'POST /public/otp/verify',
+      'POST /public/track/:token/decision', 'POST /public/track/:token/review',
     ]);
   });
 });

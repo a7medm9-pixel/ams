@@ -7,7 +7,8 @@ import { getDb } from '@/server/db';
 import { getPublicConfig } from '@/server/portal/config';
 import { trackByToken, type PublicOrder } from '@/server/portal';
 import { clientIp } from '@/server/ratelimit';
-import { LightShell } from '../../_portal/shell';
+import { LightShell, SupportButton } from '../../_portal/shell';
+import { ApprovalFlow } from './approval';
 import { TrackingView } from './view';
 
 export const dynamic = 'force-dynamic';
@@ -45,7 +46,16 @@ export default async function TrackResultPage({ params }: { params: Promise<{ to
   }
   return (
     <LightShell cfg={cfg}>
-      <TrackingView order={order} cfg={cfg} />
+      <div className="stack">
+        {order.approval.needed && (
+          <ApprovalFlow token={safeDecode(token)} orderRef={order.ref} state={order.approval.state} confirmed={order.approval.confirmed} />
+        )}
+        {/* before the order is confirmed the page is only about the approval; afterwards tracking stays visible below it */}
+        {(!order.approval.needed || order.approval.confirmed) && <TrackingView order={order} cfg={cfg} />}
+        {order.approval.needed && !order.approval.confirmed && (
+          <SupportButton cfg={cfg} text={`مرحباً، أستفسر عن طلبي ${order.ref}`} />
+        )}
+      </div>
     </LightShell>
   );
 }

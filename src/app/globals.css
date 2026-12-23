@@ -572,3 +572,17 @@ pre.json { background: #0f1b2b; color: #d7e3f4; padding: .8rem; border-radius: 1
 .photo-grid li.is-hidden img { opacity: .45; }
 .photo-cap { display: flex; flex-direction: column; gap: .2rem; min-width: 0; }
 .photo-x { position: absolute; top: .25rem; inset-inline-end: .25rem; width: 1.6rem; height: 1.6rem; border-radius: 999px; border: 0; display: grid; place-items: center; background: rgba(0, 0, 0, .6); color: #fff; cursor: pointer; }
+
+/* ───────── the customer's approval of an order ───────── */
+.policy-box { max-height: 46vh; overflow-y: auto; padding: .8rem 1.1rem; background: var(--bg); border-top: 1px solid var(--line); border-radius: 0 0 var(--radius) var(--radius); overscroll-behavior: contain; }
+.policy-text { font-size: .93rem; line-height: 1.85; overflow-wrap: anywhere; }
+.policy-text h3 { font-size: 1rem; margin: 1.1rem 0 .25rem; color: var(--navy); }
+.policy-text p { margin: .3rem 0; }
+.policy-text .policy-sub { font-weight: 700; margin-top: .6rem; }
+.policy-text ul, .policy-text ol { margin: .2rem 0 .5rem; padding-inline-start: 1.4rem; }
+.approval-total { display: flex; justify-content: space-between; align-items: baseline; padding: .8rem 0 .35rem; margin-top: .2rem; border-top: 2px solid var(--line); font-size: 1.15rem; }
+.approval-check { display: flex; gap: .7rem; align-items: flex-start; font-weight: 600; cursor: pointer; padding: .3rem 0; }
+.approval-check input { width: 24px; height: 24px; flex: none; margin-top: .1rem; accent-color: var(--navy); }
+.approval-done { padding: 1.4rem 1.2rem; text-align: center; }
+.approval-done h1 { font-size: 1.35rem; margin: 0 0 .4rem; }
+.proof-row { border: 1px solid var(--line); border-radius: var(--radius); padding: .8rem .9rem; }

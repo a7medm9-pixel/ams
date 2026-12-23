@@ -17,6 +17,8 @@
 |---|---|---|---|---|
 | GET | `/api/v1/public/config` | هوية الشركة وحالة خدمة رمز التحقق (لصفحات الدخول والتتبع) | public | — |
 | GET | `/api/v1/public/track/:token` | تتبع طلب برمز التتبع السري | public | — |
+| POST | `/api/v1/public/track/:token/review` | عرض تفاصيل الطلب والسياسة للزبون قبل موافقته (بعد إدخال آخر 4 أرقام من هاتفه) | public | — |
+| POST | `/api/v1/public/track/:token/decision` | موافقة الزبون على الطلب والسياسة، أو طلبه تعديلاً | public | — |
 | POST | `/api/v1/public/otp/request` | طلب رمز تحقق إلى واتساب العميل (لا يكشف وجود الحساب) | public | — |
 | POST | `/api/v1/public/otp/verify` | التحقق من الرمز وبدء جلسة العميل | public | — |
 | GET | `/api/v1/public/my-orders` | طلبات العميل المسجّل (بعد التحقق برمز الهاتف) | customer | — |
@@ -61,7 +63,9 @@
 | GET | `/api/v1/orders/:id` | تفاصيل الطلب: البنود، الحالة المشتقة، الدفعات، الخط الزمني (حسب الصلاحية) | staff | `orders.view_all` `orders.view_assigned` |
 | PATCH | `/api/v1/orders/:id` | تعديل بيانات الطلب | staff | `orders.edit` |
 | POST | `/api/v1/orders/:id/submit` | إرسال المسودة (تثبيت رقم الطلب وسعر الصرف) | staff | `orders.edit` |
-| POST | `/api/v1/orders/:id/confirm` | تأكيد الطلب (يتطلب عربوناً معتمداً إلا بصلاحية الاستثناء وسبب) | staff | `orders.confirm` |
+| POST | `/api/v1/orders/:id/confirm` | تأكيد الطلب (يتطلب موافقة الزبون على الرابط وعربوناً معتمداً إلا بصلاحية الاستثناء وسبب) | staff | `orders.confirm` |
+| GET | `/api/v1/orders/:id/consents` | سجل موافقات الزبون على الطلب: ما عُرض عليه، ونص السياسة، والوقت | staff | `orders.view_prices` |
+| POST | `/api/v1/orders/:id/consents/waive` | المتابعة دون موافقة الزبون على الرابط (استثناء بسبب مكتوب) | staff | `orders.confirm_without_consent` |
 | POST | `/api/v1/orders/:id/cancel` | إلغاء الطلب بسبب | staff | `orders.cancel` |
 | POST | `/api/v1/orders/:id/reassign` | نقل الطلب إلى موظف مبيعات آخر (يؤثر على العمولة) | staff | `orders.reassign` |
 | POST | `/api/v1/orders/:id/pause` | إيقاف/استئناف الطلب مؤقتاً | staff | `orders.edit` |

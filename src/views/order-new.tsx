@@ -192,7 +192,7 @@ export function OrderNewView() {
                 return (
                   <div key={r.key} className="item-row order-new">
                     <Field label={i === 0 ? 'المنتج' : undefined} className="grow">
-                      <TextInput value={r.name} onChange={(v) => setRows((x) => x.map((y) => (y.key === r.key ? { ...y, name: v } : y)))} placeholder="اسم المنتج / وصفه" aria-label={`اسم المنتج ${i + 1}`} />
+                      <TextInput value={r.name} onChange={(v) => setRows((x) => x.map((y) => (y.key === r.key ? { ...y, name: v } : y)))} placeholder="اسم المنتج مع اللون والمقاس" aria-label={`اسم المنتج ${i + 1}`} />
                     </Field>
                     <Field label={i === 0 ? 'الكمية' : undefined} error={idx >= 0 ? fe[`qty${idx}`] : undefined}>
                       <NumberInput value={r.qty} onChange={(v) => setRows((x) => x.map((y) => (y.key === r.key ? { ...y, qty: v } : y)))} aria-label={`الكمية ${i + 1}`} style={{ width: 84 }} inputMode="numeric" />

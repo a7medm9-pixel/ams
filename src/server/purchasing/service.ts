@@ -3,6 +3,7 @@ import { assertCan, audit, can, inTx, reader, type Ctx } from '../ctx';
 import { bump, contains, lockRow, nextRef, orderBy, pageOf, paged, requireFx, Where, type PageInput } from '../common';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../errors';
 import { withIdempotency } from '../idempotency';
+import { assertConsentToBuy } from '../orders/consent';
 import { refreshOrdersOfItems } from '../orders/status';
 import { getSetting, loadSettings } from '../settings';
 import { dayRange } from '../dates';
@@ -79,6 +80,7 @@ export async function recordPurchase(ctx: Ctx, input: PurchaseInput) {
       )
     ).rows[0].id;
     const itemIds: string[] = [];
+    const orderIds = new Set<string>();
     const seen = new Set<string>();
     for (const it of input.items) {
       if (!Number.isInteger(it.qty) || it.qty <= 0) throw badRequest('INVALID_QTY', 'كمية غير صالحة');
@@ -88,7 +90,7 @@ export async function recordPurchase(ctx: Ctx, input: PurchaseInput) {
       seen.add(it.orderItemId);
       const oi = (
         await tx.query<any>(
-          `SELECT oi.id, oi.is_customer_owned, o.confirmed_at, o.cancelled_at, o.ref AS order_ref FROM order_items oi JOIN orders o ON o.id = oi.order_id WHERE oi.id = $1`,
+          `SELECT oi.id, oi.is_customer_owned, o.id AS order_id, o.confirmed_at, o.cancelled_at, o.ref AS order_ref FROM order_items oi JOIN orders o ON o.id = oi.order_id WHERE oi.id = $1`,
           [it.orderItemId],
         )
       ).rows[0];
@@ -102,7 +104,9 @@ export async function recordPurchase(ctx: Ctx, input: PurchaseInput) {
         throw e;
       }
       itemIds.push(it.orderItemId);
+      orderIds.add(oi.order_id);
     }
+    await assertConsentToBuy(tx, [...orderIds]);
     await refreshOrdersOfItems(tx, itemIds, { actorId: c.actor!.id, now: c.now() });
     return { id: pid, ref };
   });

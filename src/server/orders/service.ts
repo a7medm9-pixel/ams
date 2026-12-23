@@ -12,6 +12,7 @@ import { assertAttachmentUsable, linkAttachment } from '../files';
 import { createCustomer, type CustomerInput } from '../customers/service';
 import { getSetting, loadSettings } from '../settings';
 import { phoneSearchPattern } from '../phone';
+import { assertConsentToConfirm, consentOf, insertConsent, loadConsentInfo, type OrderTermsView } from './consent';
 import { refreshOrder } from './status';
 import { dayRange } from '../dates';
 import type { Queryable } from '../db';
@@ -287,6 +288,7 @@ export async function listOrders(ctx: Ctx, f: OrderFilters = {}) {
   ).rows;
   const prices = can(a, 'orders.view_prices');
   const fin = prices ? await loadOrderFinance(q, rows.map((r: any) => r.id)) : new Map();
+  const consents = await loadConsentInfo(q, rows.filter((r: any) => !r.is_draft && !['delivered', 'cancelled'].includes(r.derived_status)).map((r: any) => r.id));
   return paged(
     rows.map((r: any) => {
       const f2 = fin.get(r.id);
@@ -301,7 +303,7 @@ export async function listOrders(ctx: Ctx, f: OrderFilters = {}) {
         remaining: f2 ? dec(f2.balance.remaining) : null,
         creditBalance: f2 && f2.balance.creditBalance.gt(0) ? dec(f2.balance.creditBalance) : null,
         hasOpenException: r.has_open_exception,
-        requiredAction: requiredAction({ status: r.derived_status, serviceType: r.service_type, remainingUsd: remainingUsd ? remainingUsd.toNumber() : null, paused: r.is_paused, hasOpenException: r.has_open_exception }),
+        requiredAction: requiredAction({ status: r.derived_status, serviceType: r.service_type, remainingUsd: remainingUsd ? remainingUsd.toNumber() : null, paused: r.is_paused, hasOpenException: r.has_open_exception, consent: consents.get(r.id) }),
       };
     }),
     total,
@@ -316,6 +318,7 @@ export async function getOrder(ctx: Ctx, id: string) {
   const prices = can(a, 'orders.view_prices');
   const costs = can(a, 'orders.view_costs');
   const profitPerm = can(a, 'orders.view_profit');
+  const consent = await consentOf(q, id);
   const [customer, items, adjustments, events, exceptions] = await Promise.all([
     q.query<any>('SELECT id, full_name, phone, whatsapp_phone, classification, contact_preference FROM customers WHERE id = $1', [o.customer_id]).then((r) => r.rows[0]),
     q.query<any>(
@@ -385,6 +388,7 @@ export async function getOrder(ctx: Ctx, id: string) {
           directExpensesUsd: profitPerm ? dec(detail?.directExpensesUsd) : null,
         }
       : null,
+    consent: { needed: consent.needed, valid: consent.valid, state: consent.state, at: consent.at, note: consent.note, byName: consent.byName },
     events,
     exceptions,
   };
@@ -652,6 +656,7 @@ export async function confirmOrder(ctx: Ctx, id: string, opts: { overrideReason?
     if (o.confirmed_at) throw conflict('ALREADY_CONFIRMED', 'الطلب مؤكد مسبقاً');
     const fin = (await loadOrderFinance(tx, [id])).get(id)!;
     if (fin.netValueCcy.lte(0)) throw unprocessable('NO_VALUE', 'لا يمكن تأكيد طلب قيمته صفر. أدخل الأسعار أو رسوم الشحن.');
+    await assertConsentToConfirm(tx, id);
     let overridden: string | null = null;
     const need = (await getSetting<boolean>(tx, 'orders.require_deposit_to_confirm')) && D(o.deposit_required).gt(0) && !fin.depositSatisfied;
     if (need) {
@@ -663,6 +668,38 @@ export async function confirmOrder(ctx: Ctx, id: string, opts: { overrideReason?
     if (overridden) await audit(c, { action: 'order.confirm_without_deposit', entityType: 'orders', entityId: id, reason: overridden });
     return refreshOrder(tx, id, { actorId: c.actor!.id, now: c.now() });
   });
+}
+
+/** Management goes ahead without the customer's answer on the link (e.g. they agreed by phone): always with a written reason. */
+export async function waiveConsent(ctx: Ctx, id: string, reason: string) {
+  assertCan(ctx, 'orders.confirm_without_consent');
+  if (!reason?.trim()) throw badRequest('REASON_REQUIRED', 'سبب المتابعة دون موافقة الزبون مطلوب');
+  return inTx({ ...ctx, reason }, async (tx, c) => {
+    await visibleOrder(c, id, { lock: true });
+    const info = await consentOf(tx, id);
+    if (!info.needed) throw conflict('CONSENT_NOT_NEEDED', 'هذا الطلب لا ينتظر موافقة الزبون');
+    await insertConsent(tx, id, info, { kind: 'waived', note: reason.trim(), actorId: c.actor!.id, at: c.now() });
+    await audit(c, { action: 'order.consent_waived', entityType: 'orders', entityId: id, reason });
+    return { state: 'waived' as const };
+  });
+}
+
+/** Every answer kept on the order with what was shown at that moment: the proof of what the customer agreed to. */
+export async function listConsents(ctx: Ctx, id: string) {
+  assertCan(ctx, 'orders.view_prices');
+  await visibleOrder(ctx, id);
+  const rows = (
+    await reader(ctx).query<any>(
+      `SELECT oc.id, oc.kind, oc.snapshot, oc.policy_text, oc.note, oc.ip, oc.user_agent, oc.created_at, u.full_name AS by_name
+         FROM order_consents oc LEFT JOIN users u ON u.id = oc.actor_id WHERE oc.order_id = $1 ORDER BY oc.id DESC`,
+      [id],
+    )
+  ).rows;
+  const tech = can(ctx.actor, 'audit.view'); // where the answer came from is personal data: only for people who read the audit log
+  return rows.map((r) => ({
+    id: String(r.id), kind: r.kind as 'approved' | 'changes' | 'waived', at: r.created_at, note: r.note, byName: r.by_name, snapshot: r.snapshot as OrderTermsView, policy: r.policy_text as string,
+    ip: tech ? r.ip : null, userAgent: tech ? r.user_agent : null,
+  }));
 }
 
 export async function cancelOrder(ctx: Ctx, id: string, reason: string) {

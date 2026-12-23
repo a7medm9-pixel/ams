@@ -220,7 +220,7 @@ function Editor({ row, draft, setDraft, invalid }: { row: SettingRow; draft: Dra
     case 'enum':
       return <Select value={draft} onChange={setDraft} options={(row.options ?? []).map((o) => ({ value: o, label: ENUM_LABEL[row.key]?.[o] ?? o }))} aria-label={row.label} style={{ maxWidth: 320 }} />;
     case 'text':
-      return <Textarea value={draft ?? ''} onChange={setDraft} rows={3} invalid={invalid} aria-label={row.label} />;
+      return <Textarea value={draft ?? ''} onChange={setDraft} rows={row.key === 'orders.customer_policy' ? 20 : 3} invalid={invalid} aria-label={row.label} />;
     case 'list':
       return <ListEditor row={row} value={draft as string[]} onChange={setDraft} />;
     case 'json':

@@ -1,4 +1,4 @@
-import { STAGE_LABEL_AR, STATUS_LABEL_AR, type OrderStatus } from '@/lib/order-status';
+import { STAGE_LABEL_AR, STATUS_LABEL_AR, type ConsentState, type OrderStatus } from '@/lib/order-status';
 import { fixed } from '@/lib/money';
 import { audit, makeCtx } from '../ctx';
 import { cleanPhoneInput, normalizePhone } from '../phone';
@@ -16,6 +16,7 @@ import {
 import type { Db, Queryable } from '../db';
 import { AppError, badRequest, conflict, notFound } from '../errors';
 import { loadOrderFinance } from '../finance/loaders';
+import { consentOf, currentPolicy, insertConsent, seenHash, type OrderTermsView } from '../orders/consent';
 import { publicItemPhotos, type PublicItemPhoto } from '../logistics/item-photos';
 import { enforce } from '../ratelimit';
 import { loadSettings } from '../settings';
@@ -27,6 +28,7 @@ import { loadSettings } from '../settings';
  */
 export interface PortalEnv {
   ip?: string;
+  userAgent?: string;
   now?: Date;
 }
 const ipOf = (e: PortalEnv) => e.ip || 'unknown';
@@ -72,6 +74,8 @@ export interface PublicOrder {
   /** photos of the goods taken when they were received at the origin warehouse (this order's lines only; empty when switched off) */
   photos: PublicItemPhoto[];
   feedback: { submitted: boolean; expired: boolean; url: string | null } | null;
+  /** the customer still has to review and approve the order on this link (details only after the last 4 digits of their phone) */
+  approval: { needed: boolean; state: ConsentState; confirmed: boolean; approvedAt: string | null };
 }
 
 export interface PortalItem {
@@ -119,7 +123,7 @@ export async function trackByToken(db: Db, rawToken: string, env: PortalEnv = {}
     norm.length === 26
       ? (
           await db.query<any>(
-            `SELECT id, ref, derived_status, payment_status, created_at, expected_at, eta_from, eta_to, delivered_at, delivery_governorate
+            `SELECT id, ref, derived_status, payment_status, created_at, confirmed_at, expected_at, eta_from, eta_to, delivered_at, delivery_governorate
                FROM orders WHERE tracking_token_hash = $1 AND NOT is_draft`,
             [sha256Hex(norm)],
           )
@@ -130,6 +134,7 @@ export async function trackByToken(db: Db, rawToken: string, env: PortalEnv = {}
     throw notFound('الطلب');
   }
   const s = await loadSettings(db);
+  const consent = await consentOf(db, o.id);
   const showNames = s.get<boolean>('tracking.show_item_names');
   const items = (await loadPortalItems(db, [o.id], showNames)).get(o.id) ?? [];
   const events = (
@@ -171,7 +176,82 @@ export async function trackByToken(db: Db, rawToken: string, env: PortalEnv = {}
     timeline,
     photos: s.get<boolean>('tracking.show_item_photos') ? await publicItemPhotos(db, o.id, now.getTime()) : [],
     feedback: await feedbackInfo(db, o.id, now),
+    approval: { needed: consent.needed, state: consent.state, confirmed: !!o.confirmed_at, approvedAt: consent.state === 'approved' ? consent.at : null },
   };
+}
+
+// ───────────────────────────────────── the customer's approval of the order ─────────────────────────────────────
+export interface OrderReview {
+  order: OrderTermsView;
+  policy: string;
+  /** fingerprint of exactly what is shown here; it must come back with the answer */
+  seen: string;
+  state: ConsentState;
+  /** the customer's own last correction request, if that is where the order stands */
+  myNote: string | null;
+}
+
+/**
+ * The order's products, prices and address are shown on the secret link only to someone who also knows the last 4 digits of the customer's
+ * phone (a forwarded link alone is not enough). Attempts are counted per order BEFORE checking, so four digits cannot be guessed.
+ */
+async function verifiedOrder(db: Db, rawToken: string, last4: unknown, env: PortalEnv) {
+  const now = nowOf(env);
+  await enforce(db, `portal:review:${ipOf(env)}`, 30, 60, now);
+  const norm = normalizeCode(String(rawToken ?? ''));
+  const o =
+    norm.length === 26
+      ? (
+          await db.query<{ id: string; phone: string; whatsapp_phone: string | null }>(
+            `SELECT o.id, c.phone, c.whatsapp_phone FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.tracking_token_hash = $1 AND NOT o.is_draft`,
+            [sha256Hex(norm)],
+          )
+        ).rows[0]
+      : undefined;
+  if (!o) {
+    await enforce(db, `portal:track-miss:${ipOf(env)}`, 15, 600, now);
+    throw notFound('الطلب');
+  }
+  await enforce(db, `portal:last4:${o.id}`, 10, 900, now);
+  await enforce(db, `portal:last4-day:${o.id}`, 40, 86_400, now);
+  const given = cleanPhoneInput(String(last4 ?? '')).replace(/\D/g, '');
+  const known = [o.phone, o.whatsapp_phone].filter((p): p is string => !!p).map((p) => p.slice(-4));
+  if (given.length !== 4 || !known.some((k) => safeEqual(k, given))) throw badRequest('WRONG_DIGITS', 'الأرقام غير مطابقة لرقم الهاتف المسجّل على الطلب. أدخل آخر 4 أرقام من هاتفك.');
+  return o.id;
+}
+
+export async function reviewOrder(db: Db, rawToken: string, input: { last4: unknown }, env: PortalEnv = {}): Promise<OrderReview> {
+  const id = await verifiedOrder(db, rawToken, input?.last4, env);
+  const [info, policy] = [await consentOf(db, id), await currentPolicy(db)];
+  if (!info.needed) throw conflict('NOTHING_TO_APPROVE', 'هذا الطلب لا يحتاج موافقة حالياً. أعد تحميل الصفحة.');
+  return { order: info.view, policy: policy.text, seen: seenHash(info.view, policy.hash), state: info.state, myNote: info.state === 'changes' ? info.note : null };
+}
+
+/** The customer approves the order and the policy, or asks for a correction. Accepted only for exactly what was on their screen. */
+export async function decideOrder(
+  db: Db,
+  rawToken: string,
+  input: { last4: unknown; decision: 'approve' | 'changes'; seen: string; policyAccepted?: boolean; note?: string },
+  env: PortalEnv = {},
+) {
+  const now = nowOf(env);
+  const id = await verifiedOrder(db, rawToken, input?.last4, env);
+  const note = cleanComment(input.note);
+  if (input.decision === 'approve' && input.policyAccepted !== true) throw badRequest('POLICY_NOT_ACCEPTED', 'ضع إشارة على أنك قرأت سياسة الطلب والاسترجاع ووافقت عليها.');
+  if (input.decision === 'changes' && note.length < 3) throw badRequest('NOTE_REQUIRED', 'اكتب ما الذي تريد تعديله.');
+  if (note.length > 1000) throw badRequest('COMMENT_TOO_LONG', 'الملاحظة طويلة (الحد الأقصى 1000 حرف)');
+  return db.tx(async (tx) => {
+    await tx.query('SELECT 1 FROM orders WHERE id = $1 FOR UPDATE', [id]); // staff edits of this order wait: the answer always matches one state
+    const info = await consentOf(tx, id);
+    if (!info.needed) throw conflict('NOTHING_TO_APPROVE', 'هذا الطلب لا يحتاج موافقة حالياً. أعد تحميل الصفحة.');
+    const policy = await currentPolicy(tx);
+    if (!safeEqual(String(input.seen ?? ''), seenHash(info.view, policy.hash))) throw conflict('ORDER_CHANGED', 'تغيّرت تفاصيل الطلب أو السياسة قبل إرسال جوابك. راجعها من جديد ثم أجب.');
+    const kind = input.decision === 'approve' ? ('approved' as const) : ('changes' as const);
+    await insertConsent(tx, id, info, { kind, note: note || null, ip: env.ip, userAgent: env.userAgent, at: now });
+    await audit(makeCtx(db, null, { ip: env.ip, userAgent: env.userAgent, now: () => now, tx }), { action: kind === 'approved' ? 'portal.order_approved' : 'portal.order_changes', entityType: 'orders', entityId: id, after: { termsHash: info.termsHash, policyHash: policy.hash } });
+    const fin = (await loadOrderFinance(tx, [id])).get(id)!;
+    return { state: kind, depositDue: fin.depositSatisfied ? null : info.view.deposit, currency: info.view.currency };
+  });
 }
 
 // ───────────────────────────────────── OTP provider ─────────────────────────────────────

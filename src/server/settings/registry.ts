@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DEFAULT_CUSTOMER_POLICY } from './policy-text';
 
 /**
  * Typed settings registry. Defaults live here; overrides live in the `settings` table and are editable
@@ -56,6 +57,16 @@ export const SETTING_DEFS = [
   def({ key: 'orders.require_deposit_to_confirm', group: 'الطلبات', label: 'اشتراط اعتماد العربون قبل تأكيد الطلب', type: 'boolean', default: true, schema: z.boolean() }),
   def({ key: 'orders.sales_discount_limit_pct', group: 'الطلبات', label: 'حد الخصم الذي يمكن للمبيعات تطبيقه دون اعتماد (% من قيمة الطلب)', type: 'number', default: 0, schema: z.number().min(0).max(100) }),
   def({ key: 'orders.allow_edit_after_purchase', group: 'الطلبات', label: 'السماح بتعديل كميات/أسعار البنود بعد الشراء', type: 'boolean', default: false, schema: z.boolean() }),
+
+  // ── the customer's approval before the order goes ahead ──
+  def({
+    key: 'orders.require_customer_consent', group: 'موافقة الزبون والسياسة', label: 'اشتراط موافقة الزبون قبل تأكيد الطلب', type: 'boolean', default: true, schema: z.boolean(),
+    description: 'يفتح الزبون رابط طلبه، يراجع المنتجات والأسعار، يقرأ السياسة ويوافق. لا يُؤكَّد الطلب ولا يُشترى قبل ذلك إلا باستثناء من الإدارة مع السبب، وأي تغيير لاحق في المنتجات أو الكميات أو الأسعار يحتاج موافقة جديدة.',
+  }),
+  def({
+    key: 'orders.customer_policy', group: 'موافقة الزبون والسياسة', label: 'نص سياسة الطلب والاسترجاع', type: 'text', default: DEFAULT_CUSTOMER_POLICY, schema: z.string().trim().min(20).max(20000),
+    description: 'النص الذي يقرأه الزبون ويوافق عليه. ابدأ العنوان برقم وقوس مثل «1)» والنقطة بنجمة «*». تعديله يسري على الموافقات الجديدة فقط، ويبقى مع كل موافقة سابقة النص الذي وافق عليه الزبون.',
+  }),
 
   // ── finance ──
   def({ key: 'finance.currencies', group: 'المالية', label: 'العملات المفعّلة', type: 'list', default: ['USD', 'AED', 'SYP', 'CNY'], schema: z.array(z.string().regex(/^[A-Z]{3}$/)).min(1) }),

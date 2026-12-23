@@ -24,6 +24,8 @@ export const EXPENSE_CATEGORIES: { key: string; name: string; owner: 'order' | '
 export const TASK_RULES: { key: string; name: string; description: string; params: Record<string, unknown>; role: string | null; priority: string }[] = [
   { key: 'draft_stale', name: 'مسودة طلب لم تُؤكَّد', description: 'مسودة مضى عليها أكثر من المدة المحددة دون تأكيد', params: { hours: 24 }, role: 'sales', priority: 'normal' },
   { key: 'deposit_overdue', name: 'عربون متأخر', description: 'طلب بانتظار العربون لأكثر من المدة المحددة', params: { hours: 48 }, role: 'sales', priority: 'high' },
+  { key: 'consent_pending', name: 'طلب ينتظر موافقة الزبون', description: 'طلب لم يوافق عليه الزبون بعد، أو تغيّر بعد موافقته، لأكثر من المدة المحددة', params: { hours: 24 }, role: 'sales', priority: 'normal' },
+  { key: 'consent_changes', name: 'الزبون طلب تعديلاً على الطلب', description: 'كتب الزبون ملاحظة على رابط الموافقة بدلاً من الموافقة', params: {}, role: 'sales', priority: 'high' },
   { key: 'ready_to_purchase', name: 'طلب جاهز للشراء', description: 'طلب مؤكد ولم يُسجَّل له شراء (0 = فور التأكيد)', params: { hours: 0 }, role: 'purchasing', priority: 'high' },
   { key: 'supplier_late', name: 'تأخر وصول طلب من المورد', description: 'مشتريات تجاوزت تاريخ الوصول المتوقع', params: { graceDays: 0 }, role: 'purchasing', priority: 'high' },
   { key: 'package_unassigned', name: 'طرد بلا شحنة', description: 'طرد في المستودع ولم يُضَف إلى شحنة', params: { days: 3 }, role: 'logistics', priority: 'normal' },
@@ -41,6 +43,7 @@ export const TASK_RULES: { key: string; name: string; description: string; param
 
 export const NOTIFICATION_TEMPLATES: { key: string; name: string; event: string; body: string }[] = [
   { key: 'order_received', name: 'استلام الطلب', event: 'order.received', body: 'مرحباً {customer_name}، استلمنا طلبك رقم {order_ref}. يمكنك متابعة حالته من الرابط: {tracking_url}' },
+  { key: 'order_approval', name: 'موافقة الزبون على الطلب', event: 'order.approval', body: 'مرحباً {customer_name}، جهّزنا طلبك رقم {order_ref}. افتح الرابط لتراجع المنتجات والأسعار وتقرأ سياسة الطلب والاسترجاع، ثم وافق لنبدأ بتنفيذه: {tracking_url}' },
   { key: 'deposit_request', name: 'طلب العربون', event: 'order.awaiting_deposit', body: 'مرحباً {customer_name}، لتأكيد طلبك {order_ref} نرجو دفع العربون ({deposit_amount}). رابط المتابعة: {tracking_url}' },
   { key: 'order_confirmed', name: 'تأكيد الطلب', event: 'order.confirmed', body: 'تم تأكيد طلبك {order_ref}. سنبدأ بتنفيذه ونوافيك بكل جديد: {tracking_url}' },
   { key: 'order_purchased', name: 'تم الشراء', event: 'order.purchased', body: 'تم شراء منتجات طلبك {order_ref}. تابع الحالة: {tracking_url}' },

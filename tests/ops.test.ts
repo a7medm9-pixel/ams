@@ -149,7 +149,7 @@ describe('smart tasks — creation, de-duplication, automatic closing', () => {
     expect((await runTaskRules(w.db, later(30))).byRule.draft_stale.candidates).toBe(0);
     await updateRule(w.admin, 'draft_stale', { enabled: true, params: { hours: 24 } });
     const rules = await listRules(w.admin);
-    expect(rules.length).toBe(15);
+    expect(rules.length).toBe(17);
     expect(rules.find((r: any) => r.key === 'draft_stale')).toMatchObject({ enabled: true, params: { hours: 24 } });
   });
 
@@ -459,7 +459,7 @@ describe('notifications — manual WhatsApp links, honest automatic channel', ()
   });
 
   it('templates are editable by management only; the notification log respects order visibility', async () => {
-    expect((await listTemplates(w.admin)).length).toBe(11);
+    expect((await listTemplates(w.admin)).length).toBe(12);
     await expect(updateTemplate(w.sales, 'delivered', { bodyAr: 'x' })).rejects.toMatchObject({ status: 403 });
     await expect(updateTemplate(w.admin, 'delivered', { bodyAr: ' ' })).rejects.toMatchObject({ code: 'INVALID_BODY' });
     await expect(updateTemplate(w.admin, 'nope', { bodyAr: 'x' })).rejects.toMatchObject({ status: 404 });

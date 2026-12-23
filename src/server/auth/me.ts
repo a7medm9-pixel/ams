@@ -5,7 +5,7 @@ import type { AuthResult } from './service';
 /** Settings the screens need for dropdowns and display; no secrets, no commercial policy internals. */
 export const UI_SETTING_KEYS = [
   'company.name', 'company.tagline', 'brand.primary', 'brand.accent', 'locale.default_timezone',
-  'orders.sources', 'orders.purchase_countries', 'orders.governorates', 'orders.require_deposit_to_confirm',
+  'orders.sources', 'orders.purchase_countries', 'orders.governorates', 'orders.require_deposit_to_confirm', 'orders.require_customer_consent',
   'finance.currencies', 'finance.payment_methods', 'finance.usd_decimals', 'finance.segregation_of_duties', 'finance.auto_approve_collection_on_settlement', 'logistics.carriers', 'logistics.delivery_failure_reasons',
   'labels.width_mm', 'labels.height_mm', 'labels.allow_customer_info', 'tracking.show_governorate', 'uploads.max_mb',
 ] as const;

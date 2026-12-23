@@ -98,6 +98,14 @@ export function TrackingView({ order: o, cfg }: { order: PublicOrder; cfg: Publi
               <dd>{o.paymentLabel}</dd>
             </>
           )}
+          {o.approval.approvedAt && (
+            <>
+              <dt>موافقتك</dt>
+              <dd>
+                <span className="num nowrap">{when(o.approval.approvedAt)}</span> · <Link href="/policy">السياسة</Link>
+              </dd>
+            </>
+          )}
         </dl>
         {!delivered && !cancelled && <p className="eta-note">الموعد المذكور تقديري وليس ضماناً؛ قد يتغيّر بحسب الشحن والتخليص الجمركي. سنُبلغك بأي تحديث.</p>}
       </section>

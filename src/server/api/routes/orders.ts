@@ -3,8 +3,8 @@ import {
   createCustomer, deleteAddress, findDuplicateCandidates, getCustomer, listCustomers, mergeCustomers, saveAddress, updateCustomer,
 } from '../../customers/service';
 import {
-  addItem, approveAccounting, cancelItemQty, cancelOrder, confirmOrder, createOrder, decideAdjustment, getOrder, getTrackingLink, listOrders,
-  proposeAdjustment, reassignSales, regenerateTrackingLink, removeDraftItem, setDisputeStatus, setPaused, submitOrder, updateItem, updateOrder,
+  addItem, approveAccounting, cancelItemQty, cancelOrder, confirmOrder, createOrder, decideAdjustment, getOrder, getTrackingLink, listConsents, listOrders,
+  proposeAdjustment, reassignSales, regenerateTrackingLink, removeDraftItem, setDisputeStatus, setPaused, submitOrder, updateItem, updateOrder, waiveConsent,
 } from '../../orders/service';
 import { renderStatementPdf } from '../../orders/invoice';
 import { prepareNotification } from '../../ops/notifications';
@@ -149,9 +149,17 @@ export const orderRoutes: AnyRoute[] = [
     input: body({ id, expectedVersion: version.optional() }), handler: async ({ ctx, input }) => submitOrder(ctx, input.id, input.expectedVersion),
   }),
   route({
-    method: 'POST', path: '/orders/:id/confirm', tag: 'orders', summary: 'تأكيد الطلب (يتطلب عربوناً معتمداً إلا بصلاحية الاستثناء وسبب)', auth: 'staff', perm: ['orders.confirm'],
+    method: 'POST', path: '/orders/:id/confirm', tag: 'orders', summary: 'تأكيد الطلب (يتطلب موافقة الزبون على الرابط وعربوناً معتمداً إلا بصلاحية الاستثناء وسبب)', auth: 'staff', perm: ['orders.confirm'],
     input: body({ id, overrideReason: reason.optional(), expectedVersion: version.optional() }),
     handler: async ({ ctx, input }) => confirmOrder(ctx, input.id, { overrideReason: input.overrideReason, expectedVersion: input.expectedVersion }),
+  }),
+  route({
+    method: 'GET', path: '/orders/:id/consents', tag: 'orders', summary: 'سجل موافقات الزبون على الطلب: ما عُرض عليه، ونص السياسة، والوقت', auth: 'staff', perm: ['orders.view_prices'],
+    input: query({ id }), handler: async ({ ctx, input }) => listConsents(ctx, input.id),
+  }),
+  route({
+    method: 'POST', path: '/orders/:id/consents/waive', tag: 'orders', summary: 'المتابعة دون موافقة الزبون على الرابط (استثناء بسبب مكتوب)', auth: 'staff', perm: ['orders.confirm_without_consent'],
+    input: body({ id, reason }), handler: async ({ ctx, input }) => waiveConsent(ctx, input.id, input.reason),
   }),
   route({
     method: 'POST', path: '/orders/:id/cancel', tag: 'orders', summary: 'إلغاء الطلب بسبب', auth: 'staff', perm: ['orders.cancel'],

@@ -4,6 +4,7 @@ import type { Db, Queryable } from '../db';
 import { orderBy, pageOf, paged, Where, isUuid, type PageInput } from '../common';
 import { badRequest, conflict, forbidden, notFound } from '../errors';
 import { makeCtx } from '../ctx';
+import { loadConsentInfo } from '../orders/consent';
 import { loadSettings } from '../settings';
 
 /**
@@ -33,6 +34,23 @@ type RuleEval = (q: Queryable, p: Params, now: Date) => Promise<Candidate[]>;
 const ago = (now: Date, n: number, unit: 'h' | 'd') => new Date(now.getTime() - n * (unit === 'h' ? 3600_000 : 86400_000));
 const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : d);
 
+/** Orders whose customer still has to answer on the approval link; `quietSince` leaves out those touched after it. */
+async function waitingForCustomer(q: Queryable, quietSince?: Date) {
+  const rows = (
+    await q.query<{ id: string; ref: string; sales_id: string | null; customer_id: string }>(
+      `SELECT o.id, o.ref, o.sales_id, o.customer_id FROM orders o
+        WHERE NOT o.is_draft AND o.cancelled_at IS NULL AND o.derived_status NOT IN ('delivered','cancelled')
+          AND (o.confirmed_at IS NULL OR EXISTS (SELECT 1 FROM order_consents oc WHERE oc.order_id = o.id)) AND ($1::timestamptz IS NULL OR o.updated_at < $1)`,
+      [quietSince ?? null],
+    )
+  ).rows;
+  const info = await loadConsentInfo(q, rows.map((r) => r.id));
+  return rows.flatMap((r) => {
+    const i = info.get(r.id);
+    return i?.needed ? [{ id: r.id, ref: r.ref, salesId: r.sales_id, customerId: r.customer_id, state: i.state, at: i.at, note: i.note, termsHash: i.termsHash }] : [];
+  });
+}
+
 const RULES: Record<string, RuleEval> = {
   draft_stale: async (q, p, now) =>
     (await q.query<any>('SELECT id, ref, sales_id, customer_id FROM orders WHERE is_draft AND cancelled_at IS NULL AND created_at < $1', [ago(now, num(p.hours, 24), 'h')])).rows.map((o) => ({
@@ -44,8 +62,19 @@ const RULES: Record<string, RuleEval> = {
       entity: o.id, title: `العربون متأخر للطلب ${o.ref}`, orderId: o.id, customerId: o.customer_id, assigneeId: o.sales_id,
     })),
 
-  ready_to_purchase: async (q, p, now) =>
-    (
+  consent_pending: async (q, p, now) =>
+    (await waitingForCustomer(q, ago(now, num(p.hours, 24), 'h'))).filter((o) => o.state !== 'changes').map((o) => ({
+      entity: `${o.id}:${o.termsHash.slice(0, 12)}`, title: o.state === 'stale' ? `تغيّر الطلب ${o.ref} بعد موافقة الزبون — أعد إرساله له` : `الطلب ${o.ref} بانتظار موافقة الزبون`,
+      orderId: o.id, customerId: o.customerId, assigneeId: o.salesId,
+    })),
+
+  consent_changes: async (q) =>
+    (await waitingForCustomer(q)).filter((o) => o.state === 'changes').map((o) => ({
+      entity: `${o.id}:${o.at}`, title: `الزبون طلب تعديلاً على الطلب ${o.ref}`, description: o.note ?? undefined, orderId: o.id, customerId: o.customerId, assigneeId: o.salesId,
+    })),
+
+  ready_to_purchase: async (q, p, now) => {
+    const rows = (
       await q.query<any>(
         `SELECT o.id, o.ref, o.customer_id FROM orders o
           WHERE NOT o.is_draft AND o.cancelled_at IS NULL AND o.confirmed_at IS NOT NULL AND o.confirmed_at <= $1
@@ -53,7 +82,10 @@ const RULES: Record<string, RuleEval> = {
                           AND oi.qty - oi.qty_cancelled - oi.qty_returned > COALESCE((SELECT SUM(pi.qty) FROM purchase_items pi WHERE pi.order_item_id = oi.id AND NOT pi.cancelled), 0))`,
         [ago(now, num(p.hours, 0), 'h')],
       )
-    ).rows.map((o) => ({ entity: o.id, title: `الطلب ${o.ref} جاهز للشراء`, orderId: o.id, customerId: o.customer_id })),
+    ).rows;
+    const consent = await loadConsentInfo(q, rows.map((o) => o.id)); // changed after the customer's approval: buying is blocked, so it is not "ready"
+    return rows.filter((o) => !consent.get(o.id)?.needed).map((o) => ({ entity: o.id, title: `الطلب ${o.ref} جاهز للشراء`, orderId: o.id, customerId: o.customer_id }));
+  },
 
   supplier_late: async (q, p, now) =>
     (

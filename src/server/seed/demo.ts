@@ -5,6 +5,7 @@ import { loadActor } from '../rbac';
 import { createInitialAdmin, createUser, generatePassword, setUserScopes } from '../team/service';
 import { closeShipment } from '../logistics/shipments';
 import { cancelOrder, decideAdjustment } from '../orders/service';
+import { decideOrder, reviewOrder } from '../portal';
 import { createTask } from '../ops/tasks';
 import { tick } from '../ops/tick';
 
@@ -359,6 +360,14 @@ export async function seedDemo(db: Db, opts: DemoOptions = {}): Promise<DemoResu
           const rest = await s.post('/payments', { orderId: P.id, kind: 'later', amount: String(total - depositUsd), currency: 'USD', method: 'cash' }, key('rest'));
           await acc.post(`/payments/${rest.id}/approve`);
         }
+      }
+      // the customer reviews and approves on the order link, exactly as in real use
+      if (detail.consent?.needed) {
+        const token = (await s.get(`/orders/${P.id}/tracking-link`)).token as string;
+        const last4 = `5${String(sc.cust + 1).padStart(3, '0')}`; // same rule as the demo phone numbers above
+        const env = { ip: `10.30.0.${(si % 250) + 1}`, now: new Date(Date.now() - sc.ago * 86_400_000) };
+        const review = await reviewOrder(db, token, { last4 }, env);
+        await decideOrder(db, token, { last4, decision: 'approve', seen: review.seen, policyAccepted: true }, env);
       }
       await s.post(`/orders/${P.id}/confirm`);
       if (sc.pre === 'cancelled_confirmed') {

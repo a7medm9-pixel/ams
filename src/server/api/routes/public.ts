@@ -5,7 +5,7 @@ import { config } from '../../env';
 import { AppError } from '../../errors';
 import { tick } from '../../ops/tick';
 import { getPublicConfig } from '../../portal/config';
-import { endCustomerSession, getFeedbackForm, myOrders, requestOtp, submitFeedback, trackByToken, verifyOtp } from '../../portal';
+import { decideOrder, endCustomerSession, getFeedbackForm, myOrders, requestOtp, reviewOrder, submitFeedback, trackByToken, verifyOtp } from '../../portal';
 import { APP_VERSION } from '@/lib/version';
 import { Reply, route, type AnyRoute } from '../core';
 import { body, query, str } from '../schema';
@@ -36,6 +36,17 @@ export const publicRoutes: AnyRoute[] = [
     method: 'GET', path: '/public/track/:token', tag: 'portal', summary: 'تتبع طلب برمز التتبع السري', auth: 'public',
     input: query({ token: tokenParam }),
     handler: async ({ ctx, input, ip, now }) => trackByToken(ctx.db, input.token, { ip, now }),
+  }),
+
+  route({
+    method: 'POST', path: '/public/track/:token/review', tag: 'portal', summary: 'عرض تفاصيل الطلب والسياسة للزبون قبل موافقته (بعد إدخال آخر 4 أرقام من هاتفه)', auth: 'public',
+    input: body({ token: tokenParam, last4: str(10).min(1) }),
+    handler: async ({ ctx, input, ip, now }) => reviewOrder(ctx.db, input.token, { last4: input.last4 }, { ip, now }),
+  }),
+  route({
+    method: 'POST', path: '/public/track/:token/decision', tag: 'portal', summary: 'موافقة الزبون على الطلب والسياسة، أو طلبه تعديلاً', auth: 'public',
+    input: body({ token: tokenParam, last4: str(10).min(1), decision: z.enum(['approve', 'changes']), seen: str(64).min(64), policyAccepted: z.boolean().optional(), note: z.string().trim().max(1000).optional() }),
+    handler: async ({ ctx, input, ip, now }) => { const { token, ...answer } = input; return decideOrder(ctx.db, token, answer, { ip, userAgent: ctx.userAgent, now }); },
   }),
 
   route({
