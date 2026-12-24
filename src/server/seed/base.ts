@@ -35,6 +35,7 @@ export const TASK_RULES: { key: string; name: string; description: string; param
   { key: 'balance_after_delivery', name: 'رصيد مستحق بعد التسليم', description: 'طلب مُسلَّم وبقي عليه مبلغ غير مدفوع', params: { days: 2 }, role: 'accountant', priority: 'high' },
   { key: 'payment_pending_approval', name: 'دفعات بانتظار الاعتماد', description: 'دفعات مسجلة ولم تُعتمد', params: { hours: 24 }, role: 'accountant', priority: 'normal' },
   { key: 'courier_unsettled', name: 'مبالغ مندوب غير مسوّاة', description: 'مبالغ محصّلة لدى مندوب لم تُسوَّ مع المحاسب', params: { days: 2 }, role: 'accountant', priority: 'high' },
+  { key: 'cash_send_unconfirmed', name: 'مبلغ مرسل للكاشير لم يؤكَّد استلامه', description: 'مبلغ أرسلته الإدارة لحامل صندوق ولم يؤكّد استلامه بعد المدة المحددة، أو أبلغ عن مشكلة فيه', params: { hours: 24 }, role: 'accountant', priority: 'high' },
   { key: 'shipment_unclosed', name: 'شحنة مستلمة بلا إغلاق مالي', description: 'شحنة استُلمت ولم تُغلق ماليًا', params: { days: 7 }, role: 'accountant', priority: 'normal' },
   { key: 'open_exception', name: 'حالة استثنائية مفتوحة', description: 'استثناء مفتوح لأكثر من المدة المحددة', params: { hours: 24 }, role: 'sales', priority: 'urgent' },
   { key: 'failed_delivery', name: 'محاولة تسليم فاشلة', description: 'تسليم فشل ويحتاج إعادة جدولة', params: {}, role: 'logistics', priority: 'high' },

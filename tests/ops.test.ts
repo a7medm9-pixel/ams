@@ -149,7 +149,7 @@ describe('smart tasks — creation, de-duplication, automatic closing', () => {
     expect((await runTaskRules(w.db, later(30))).byRule.draft_stale.candidates).toBe(0);
     await updateRule(w.admin, 'draft_stale', { enabled: true, params: { hours: 24 } });
     const rules = await listRules(w.admin);
-    expect(rules.length).toBe(17);
+    expect(rules.length).toBe(18);
     expect(rules.find((r: any) => r.key === 'draft_stale')).toMatchObject({ enabled: true, params: { hours: 24 } });
   });
 

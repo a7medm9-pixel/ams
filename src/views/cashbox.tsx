@@ -4,12 +4,13 @@ import { useMemo, useState } from 'react';
 import { api, newKey } from '@/ui/api';
 import { AttachmentField, type UploadedFile } from '@/ui/attachments';
 import { FormModal, Field, NumberInput, Textarea, useMutation } from '@/ui/forms';
-import { fmtDateTime, fmtNum, normalizeNumberInput, timeAgo } from '@/ui/format';
-import { useApi, useDisclosure } from '@/ui/hooks';
+import { fmtDateTime, fmtMoney, fmtNum, normalizeNumberInput, timeAgo } from '@/ui/format';
+import { useApi, useDisclosure, useUrlParams } from '@/ui/hooks';
 import { Icon } from '@/ui/icons';
 import { Alert, Badge, Card, Empty, ErrorState, KpiCard, Loading, Money, PageHead, Ref } from '@/ui/kit';
 import { Modal, useConfirm } from '@/ui/modal';
 import { useSession } from '@/ui/session';
+import { CashSendsBanner, CashSendsHistory, SendCashDialog } from './cash-sends';
 
 interface Balance { currency: string; balance: string }
 interface ClosingLine { currency: string; expected: string; counted: string; difference: string }
@@ -24,6 +25,7 @@ interface LedgerRow {
 interface Detail { box: BoxRow; balances: Balance[]; ledger: LedgerRow[] }
 interface Preview {
   expected: Balance[]; since: string | null;
+  unconfirmedSends: { currency: string; amount: string }[];
   activity: Record<'collections' | 'expenses' | 'toOwner' | 'deposits' | 'transfersIn' | 'transfersOut', { currency: string; amount: string }[]>;
 }
 interface ClosingRow { id: string; ref: string; closed_at: string; lines: ClosingLine[]; note: string | null; closed_by_name: string | null }
@@ -49,7 +51,7 @@ export function CashboxView() {
   const s = useSession();
   const manager = s.can('cashbox.manage');
   const boxes = useApi<BoxRow[]>('/cashboxes');
-  const [picked, setPicked] = useState('');
+  const [picked, setPicked] = useState(useUrlParams().get('box'));
   const edit = useDisclosure<BoxRow | 'new'>();
   const list = boxes.data ?? [];
   const current = list.find((b) => b.id === picked) ?? list.find((b) => b.isActive) ?? list[0];
@@ -97,7 +99,7 @@ function BoxPanel({ box, manager, onChanged, onEdit }: { box: BoxRow; manager: b
   const m = useMutation();
   const detail = useApi<Detail>(`/cashboxes/${box.id}`);
   const closings = useApi<ClosingRow[]>(`/cashboxes/${box.id}/closings`);
-  const [dlg, setDlg] = useState<'close' | 'move' | 'expense' | null>(null);
+  const [dlg, setDlg] = useState<'close' | 'move' | 'expense' | 'send' | null>(null);
   const isHolder = s.user.id === box.holderId;
   const canWrite = box.isActive && (manager || isHolder);
   const refresh = () => {
@@ -115,6 +117,7 @@ function BoxPanel({ box, manager, onChanged, onEdit }: { box: BoxRow; manager: b
 
   return (
     <>
+      <CashSendsBanner boxId={box.id} onChanged={refresh} />
       <Card
         title={
           <span className="row-nowrap" style={{ gap: '.5rem', flexWrap: 'wrap' }}>
@@ -148,6 +151,7 @@ function BoxPanel({ box, manager, onChanged, onEdit }: { box: BoxRow; manager: b
               <button type="button" className="btn btn-primary" onClick={() => setDlg('close')}><Icon name="lock" size={16} /> تسكير الصندوق</button>
               <button type="button" className="btn" onClick={() => setDlg('expense')}><Icon name="receipt" size={16} /> مصروف من الصندوق</button>
               <button type="button" className="btn" onClick={() => setDlg('move')}><Icon name="swap" size={16} /> تسليم / سحب / تحويل</button>
+              {manager && box.holderId && !isHolder && <button type="button" className="btn" onClick={() => setDlg('send')}><Icon name="wallet" size={16} /> إرسال مبلغ للكاشير</button>}
             </div>
           )}
         </div>
@@ -208,6 +212,8 @@ function BoxPanel({ box, manager, onChanged, onEdit }: { box: BoxRow; manager: b
         )}
       </Card>
 
+      <CashSendsHistory boxId={box.id} />
+
       <Card title="سجل التسكير" pad={false}>
         {closings.loading && !closings.data ? (
           <Loading />
@@ -241,7 +247,8 @@ function BoxPanel({ box, manager, onChanged, onEdit }: { box: BoxRow; manager: b
       </Card>
 
       {dlg === 'close' && <CloseDialog box={box} onClose={() => setDlg(null)} onDone={refresh} />}
-      {dlg === 'move' && <MoveDialog box={box} balances={balances} onClose={() => setDlg(null)} onDone={refresh} />}
+      {dlg === 'send' && <SendCashDialog box={box} onClose={() => setDlg(null)} onDone={refresh} />}
+      {dlg === 'move' && <MoveDialog box={box} canDeposit={isHolder || !box.holderId} balances={balances} onClose={() => setDlg(null)} onDone={refresh} />}
       {dlg === 'expense' && <ExpenseDialog box={box} onClose={() => setDlg(null)} onDone={refresh} />}
     </>
   );
@@ -300,6 +307,11 @@ function CloseDialog({ box, onClose, onDone }: { box: BoxRow; onClose: () => voi
       ) : (
         <div className="stack">
           <Alert tone="info" icon="info">عُدّ النقد الموجود فعلاً في الصندوق وأدخله. النظام يقارنه بالمتوقع ويسجّل أي فرق، ويؤكّد مبالغ القبض من الزبائن.</Alert>
+          {(pv.data?.unconfirmedSends.length ?? 0) > 0 && (
+            <Alert tone="warn">
+              أرسلت الإدارة <strong>{pv.data!.unconfirmedSends.map((x) => fmtMoney(x.amount, x.currency)).join(' + ')}</strong> ولم يتأكّد استلامها، فهي ليست ضمن المتوقع. إذا كان المبلغ موجوداً في الصندوق فعلاً، أغلق هذه النافذة وأكّد استلامه أولاً، حتى لا يظهر كزيادة ويُحسب مرتين.
+            </Alert>
+          )}
           {act && (
             <table className="table">
               <tbody>
@@ -307,7 +319,7 @@ function CloseDialog({ box, onClose, onDone }: { box: BoxRow; onClose: () => voi
                 <tr><td>قبض من الزبائن</td><td className="end"><Amounts rows={act.collections} /></td></tr>
                 <tr><td>مصاريف من الصندوق</td><td className="end"><Amounts rows={act.expenses} /></td></tr>
                 <tr><td>تسليم للإدارة وسحوبات</td><td className="end"><Amounts rows={act.toOwner} /></td></tr>
-                <tr><td>إيداعات</td><td className="end"><Amounts rows={act.deposits} /></td></tr>
+                <tr><td>إيداعات ومبالغ من الإدارة</td><td className="end"><Amounts rows={act.deposits} /></td></tr>
                 {(act.transfersIn?.length ?? 0) > 0 && <tr><td>تحويلات من صناديق أخرى</td><td className="end"><Amounts rows={act.transfersIn} /></td></tr>}
                 {(act.transfersOut?.length ?? 0) > 0 && <tr><td>تحويلات إلى صناديق أخرى</td><td className="end"><Amounts rows={act.transfersOut} /></td></tr>}
               </tbody>
@@ -333,7 +345,7 @@ function CloseDialog({ box, onClose, onDone }: { box: BoxRow; onClose: () => voi
 }
 
 // ───────────── hand-over / personal draw / deposit (never an expense) ─────────────
-function MoveDialog({ box, balances, onClose, onDone }: { box: BoxRow; balances: Balance[]; onClose: () => void; onDone: () => void }) {
+function MoveDialog({ box, balances, canDeposit, onClose, onDone }: { box: BoxRow; balances: Balance[]; canDeposit: boolean; onClose: () => void; onDone: () => void }) {
   const s = useSession();
   const currencies = s.list('finance.currencies', ['USD']);
   const [idem] = useState(() => newKey('mov'));
@@ -342,11 +354,11 @@ function MoveDialog({ box, balances, onClose, onDone }: { box: BoxRow; balances:
   return (
     <FormModal
       open
-      title="تسليم / سحب / إيداع / تحويل"
+      title={canDeposit ? 'تسليم / سحب / إيداع / تحويل' : 'تسليم / سحب / تحويل'}
       description="هذه الحركات تُنقص الصندوق أو تزيده، لكنها ليست مصاريف ولا تؤثر على الربح."
       initial={{ kind: 'capital_transfer', amount: '', currency: currencies[0] ?? 'USD', recipient: '', note: '', toBoxId: '' }}
       fields={[
-        { name: 'kind', label: 'النوع', type: 'select', required: true, options: MOVES.filter((o) => o.value !== 'transfer' || targetOpts.length > 0), span: 2 },
+        { name: 'kind', label: 'النوع', type: 'select', required: true, options: MOVES.filter((o) => (o.value !== 'transfer' || targetOpts.length > 0) && (o.value !== 'owner_deposit' || canDeposit)), span: 2 },
         { name: 'toBoxId', label: 'إلى صندوق', type: 'select', required: true, options: targetOpts, span: 2, when: (v) => v.kind === 'transfer', hint: 'ينقص من هذا الصندوق ويزيد في الصندوق الآخر بنفس اللحظة' },
         { name: 'amount', label: 'المبلغ', type: 'money', required: true, currencies },
         { name: 'recipient', label: 'المستلم / من أين', placeholder: 'مثلاً: أحمد', maxLength: 160, when: (v) => v.kind !== 'transfer' },

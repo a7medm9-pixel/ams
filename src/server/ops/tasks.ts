@@ -162,6 +162,20 @@ const RULES: Record<string, RuleEval> = {
       )
     ).rows.map((r) => ({ entity: r.courier_id, title: `مبالغ محصّلة لدى المندوب ${r.full_name} لم تُسوَّ`, description: 'راجع المالية ← تسويات المندوبين' })),
 
+  cash_send_unconfirmed: async (q, p, now) =>
+    (
+      await q.query<any>(
+        `SELECT s.id, s.ref, s.status, trim_scale(s.amount)::text AS amount, s.currency, s.answer_note, s.sent_by, h.full_name AS holder
+           FROM cash_sends s JOIN users h ON h.id = s.holder_id
+          WHERE s.status = 'problem' OR (s.status = 'pending' AND s.sent_at < $1)`,
+        [ago(now, num(p.hours, 24), 'h')],
+      )
+    ).rows.map((r) => ({
+      entity: `${r.id}:${r.status}`, assigneeId: r.sent_by,
+      title: r.status === 'problem' ? `${r.holder} أبلغ عن مشكلة في المبلغ المرسل (${r.amount} ${r.currency})` : `${r.holder} لم يؤكّد استلام ${r.amount} ${r.currency}`,
+      description: r.status === 'problem' ? `${r.answer_note} — ${r.ref}` : `راجع الصندوق ← ${r.ref}`,
+    })),
+
   shipment_unclosed: async (q, p, now) =>
     (
       await q.query<any>("SELECT id, ref FROM shipments WHERE status = 'received' AND financial_status = 'open' AND COALESCE(received_at, arrived_at, updated_at) < $1", [ago(now, num(p.days, 7), 'd')])

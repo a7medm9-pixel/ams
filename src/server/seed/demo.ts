@@ -487,12 +487,17 @@ export async function seedDemo(db: Db, opts: DemoOptions = {}): Promise<DemoResu
       await box.post(`/cashboxes/${boxId}/expenses`, { categoryId: cat.other, amount: '12', currency: 'USD', paidTo: 'محطة وقود', description: 'بنزين للتوصيل' }, key('cbx'));
       await box.post(`/cashboxes/${boxId}/movements`, { kind: 'capital_transfer', amount: '100', currency: 'USD', recipient: 'الإدارة', note: 'لشراء بضاعة جديدة' }, key('mov'));
       await acc.post(`/cashboxes/${boxId}/movements`, { kind: 'owner_draw', amount: '30', currency: 'USD', recipient: 'الأهل', note: 'سحب شخصي' }, key('mov'));
+      const sent = await acc.post(`/cashboxes/${boxId}/sends`, { amount: '150', currency: 'USD', method: 'مكتب حوالات', note: 'مبلغ من خارج الطلبات' }, key('snd'));
+      await box.post(`/cash-sends/${sent.id}/confirm`, {});
       const pv = await box.get(`/cashboxes/${boxId}/closing-preview`);
       const counted = (pv.expected as J[]).filter((x) => Number(x.balance) !== 0).map((x) => ({ currency: x.currency, amount: x.balance }));
       await box.post(`/cashboxes/${boxId}/close`, { counted, note: 'تسكير تجريبي' }, key('cls'));
       // after the closing: today's activity so far
       await box.post(`/cashboxes/${boxId}/expenses`, { categoryId: cat.other, amount: '5', currency: 'USD', paidTo: 'مكتب', description: 'ضيافة' }, key('cbx'));
       bump('cash_closings');
+      // sent and not confirmed yet: what the management sees when the cashier has not answered
+      await acc.post(`/cashboxes/${boxId}/sends`, { amount: '400', currency: 'USD', method: 'مع مسافر إلى دمشق' }, key('snd'));
+      bump('cash_sends', 2);
     });
     await soft('دفعات الموردين', async () => {
       await acc.post('/supplier-payments', { supplierId: sup.ae1, amount: '1500', currency: 'AED', method: 'bank_transfer', reference: 'DEMO-SUP-001', note: 'دفعة جزئية' }, key('sup'));

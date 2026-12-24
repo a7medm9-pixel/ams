@@ -2,9 +2,10 @@ import { z } from 'zod';
 import {
   boxDetail, closeBox, closingPreview, listBoxes, listClosings, recordMovement, saveBox, transferCash, transferTargets, voidMovement,
 } from '../../finance/cashbox';
+import { cancelCashSend, confirmCashSend, listCashSends, reportCashSendProblem, sendCash } from '../../finance/cash-sends';
 import { recordExpense } from '../../finance/expenses';
 import { route, type AnyRoute } from '../core';
-import { body, currency, day, id, idempotencyKey, instant, money, note, query, qInt, reason, str } from '../schema';
+import { body, currency, day, id, idempotencyKey, instant, money, note, query, qBool, qInt, reason, str } from '../schema';
 
 const USE = ['cashbox.use', 'cashbox.manage'];
 const amountLine = z.strictObject({ currency, amount: money });
@@ -62,6 +63,30 @@ export const cashboxRoutes: AnyRoute[] = [
   route({
     method: 'POST', path: '/cash-movements/:id/void', tag: 'finance', summary: 'إلغاء حركة صندوق أُدخلت خطأً (قبل التسكير فقط)', auth: 'staff', perm: ['cashbox.manage'],
     input: body({ id, reason }), handler: async ({ ctx, input }) => voidMovement(ctx, input.id, input.reason),
+  }),
+  route({
+    method: 'GET', path: '/cash-sends', tag: 'finance', summary: 'المبالغ التي أرسلتها الإدارة لحاملي الصناديق (المندوب يرى ما أُرسل إليه فقط)', auth: 'staff', perm: USE,
+    input: query({ boxId: id.optional(), open: qBool.optional(), limit: qInt.min(1).max(200).optional() }), handler: async ({ ctx, input }) => listCashSends(ctx, input),
+  }),
+  route({
+    method: 'POST', path: '/cashboxes/:id/sends', tag: 'finance', summary: 'إرسال مبلغ لحامل الصندوق خارج الطلبات — لا يدخل الرصيد قبل أن يؤكّد استلامه', auth: 'staff', perm: ['cashbox.manage'], success: 201, idempotent: true,
+    input: body({ id, amount: money, currency, method: str(160).nullable().optional(), note: note.nullable().optional(), idempotencyKey: idempotencyKey.nullable().optional() }),
+    handler: async ({ ctx, input }) => {
+      const { id: boxId, ...rest } = input;
+      return sendCash(ctx, boxId, rest);
+    },
+  }),
+  route({
+    method: 'POST', path: '/cash-sends/:id/confirm', tag: 'finance', summary: 'حامل الصندوق يؤكّد استلام المبلغ فيدخل رصيده (مرة واحدة)', auth: 'staff', perm: USE,
+    input: body({ id }), handler: async ({ ctx, input }) => confirmCashSend(ctx, input.id),
+  }),
+  route({
+    method: 'POST', path: '/cash-sends/:id/problem', tag: 'finance', summary: 'حامل الصندوق يبلّغ أن المبلغ لم يصل أو وصل مختلفاً', auth: 'staff', perm: USE,
+    input: body({ id, note: reason }), handler: async ({ ctx, input }) => reportCashSendProblem(ctx, input.id, input.note),
+  }),
+  route({
+    method: 'POST', path: '/cash-sends/:id/cancel', tag: 'finance', summary: 'إلغاء مبلغ مرسل لم يؤكَّد استلامه', auth: 'staff', perm: ['cashbox.manage'],
+    input: body({ id, reason }), handler: async ({ ctx, input }) => cancelCashSend(ctx, input.id, input.reason),
   }),
   route({
     method: 'POST', path: '/cashboxes/:id/expenses', tag: 'finance', summary: 'مصروف مدفوع نقداً من الصندوق (يسجّله حامل الصندوق ويعتمده المحاسب)', auth: 'staff', perm: USE, success: 201, idempotent: true,

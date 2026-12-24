@@ -9,6 +9,7 @@ import { Icon } from '@/ui/icons';
 import { Alert, Badge, Card, ErrorState, KpiCard, Money, PageHead, Skeleton } from '@/ui/kit';
 import { COUNTRY, ORDER_STATUS, SERVICE_TYPE, optionsOf } from '@/ui/labels';
 import { useSession } from '@/ui/session';
+import { CashSendsBanner } from './cash-sends';
 
 interface Kpi { key: string; label: string; value: string | number | null; unit: 'count' | 'usd' | 'pct'; basis: string; provisional?: boolean; href?: string; note?: string }
 interface Dash {
@@ -72,6 +73,8 @@ export function DashboardView() {
           <button type="button" className="btn btn-sm" onClick={reload} aria-label="تحديث"><Icon name="refresh" size={16} /> تحديث</button>
         }
       />
+
+      <CashSendsBanner />
 
       <div className="card card-pad" style={{ marginBottom: '1rem' }}>
         <div className="row">

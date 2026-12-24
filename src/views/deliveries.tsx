@@ -13,6 +13,7 @@ import { Modal, useConfirm } from '@/ui/modal';
 import { useSession } from '@/ui/session';
 import { DataTable, type Col, type FilterDef, type Paged } from '@/ui/table';
 import { useToast } from '@/ui/toast';
+import { CashSendsBanner } from './cash-sends';
 
 // ───────────────────────────── types ─────────────────────────────
 interface DeliveryRow {
@@ -1314,6 +1315,8 @@ export function MyDeliveriesView() {
           </button>
         }
       />
+
+      <CashSendsBanner />
 
       {mineBalances.length > 0 && (
         <Alert tone="warn" icon="wallet">

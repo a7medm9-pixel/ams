@@ -8,6 +8,7 @@
  *   ± its own movements: opening balance, owner deposits (+); owner withdrawals and hand-overs to the owner for purchasing (−);
  *     counting differences found at a closing (±).
  * Owner withdrawals and hand-overs are NOT expenses: they never touch any profit figure.
+ * Money the management sends to the holder enters only when the holder confirms it (cash-sends.ts).
  *
  * A closing records the counted cash per currency against that balance, books any difference, confirms the holder's delivery
  * collections (a settlement, so the customers' payments count as received) and freezes everything dated up to that moment.
@@ -47,13 +48,13 @@ export async function boxOfHolder(q: Queryable, userId: string): Promise<CashBox
   return (await q.query<CashBox>('SELECT * FROM cash_boxes WHERE holder_id = $1 AND is_active LIMIT 1', [userId])).rows[0] ?? null;
 }
 
-async function loadBox(q: Queryable, id: string, lock = false): Promise<CashBox> {
+export async function loadBox(q: Queryable, id: string, lock = false): Promise<CashBox> {
   const b = (await q.query<CashBox>(`SELECT * FROM cash_boxes WHERE id = $1${lock ? ' FOR UPDATE' : ''}`, [id])).rows[0];
   if (!b) throw notFound('الصندوق');
   return b;
 }
 
-const isManager = (ctx: Ctx) => can(ctx.actor, 'cashbox.manage');
+export const isManager = (ctx: Ctx) => can(ctx.actor, 'cashbox.manage');
 export const isHolder = (ctx: Ctx, b: Pick<CashBox, 'holder_id'>) => !!ctx.actor && can(ctx.actor, 'cashbox.use') && b.holder_id === ctx.actor.id;
 
 /** Manager, or the holder of this box. Anyone else gets 404 (do not confirm the box exists). */
@@ -61,6 +62,14 @@ export function assertBoxAccess(ctx: Ctx, b: CashBox) {
   if (!ctx.actor) throw forbidden();
   if (isManager(ctx) || isHolder(ctx, b)) return;
   throw notFound('الصندوق');
+}
+
+/** Money sent to the holder of a box and not confirmed yet, per currency (it is not part of the balance). */
+async function openSends(q: Queryable, boxId: string) {
+  return (
+    await q.query<{ currency: string; amount: string; n: number }>(
+      "SELECT currency, SUM(amount)::text AS amount, count(*)::int AS n FROM cash_sends WHERE box_id = $1 AND status IN ('pending','problem') GROUP BY currency ORDER BY currency", [boxId])
+  ).rows.map((r) => ({ currency: r.currency, amount: D(r.amount).toFixed(2), count: r.n }));
 }
 
 export async function lastClosing(q: Queryable, boxId: string) {
@@ -157,6 +166,9 @@ export async function saveBox(ctx: Ctx, input: SaveBoxInput) {
         const pending = (await tx.query<{ n: number }>("SELECT count(*)::int AS n FROM payments WHERE cash_box_id = $1 AND kind = 'delivery_collection' AND status = 'pending' AND reversed_at IS NULL", [b.id])).rows[0].n;
         if (pending) throw conflict('HAS_OPEN_COLLECTIONS', 'سكّر الصندوق أولاً: فيه مبالغ قبض لم تُؤكَّد بعد');
       }
+      if ((b.holder_id !== (input.holderId ?? null) || input.isActive === false) && (await openSends(tx, b.id)).length) {
+        throw conflict('HAS_OPEN_SENDS', 'في مبلغ أُرسل لحامل الصندوق ولم يؤكّد استلامه: يؤكّده أو ألغِه أولاً');
+      }
       await tx.query('UPDATE cash_boxes SET name = $2, holder_id = $3, is_active = $4, notes = $5 WHERE id = $1', [b.id, name, input.holderId ?? null, input.isActive ?? b.is_active, input.notes ?? null]);
       await audit(c, { action: 'cashbox.update', entityType: 'cash_boxes', entityId: b.id });
       return { id: b.id };
@@ -187,7 +199,7 @@ interface MovementInput {
   counterpartBoxId?: string | null;
 }
 
-async function insertMovement(tx: Tx, c: Ctx, boxId: string, m: MovementInput) {
+export async function insertMovement(tx: Tx, c: Ctx, boxId: string, m: MovementInput) {
   const amount = D(m.amount);
   if (amount.isNaN() || amount.lte(0)) throw badRequest('INVALID_AMOUNT', 'المبلغ يجب أن يكون أكبر من صفر');
   const s = await loadSettings(tx);
@@ -221,7 +233,12 @@ export async function recordMovement(ctx: Ctx, boxId: string, input: RecordMovem
     const b = await loadBox(tx, boxId, true);
     assertBoxAccess(c, b);
     await assertBoxWritable(tx, boxId, c.now());
-    if (input.kind !== 'owner_deposit') {
+    if (input.kind === 'owner_deposit') {
+      // money given to someone else's box counts only once its holder confirms it
+      if (b.holder_id && b.holder_id !== c.actor!.id) throw conflict('CONFIRM_REQUIRED', 'سجّلها «إرسال مبلغ للكاشير»: تنزل بالرصيد بعد أن يؤكّد حامل الصندوق استلامها');
+      const waiting = await tx.query("SELECT 1 FROM cash_sends WHERE box_id = $1 AND currency = $2 AND amount = $3 AND status IN ('pending','problem') LIMIT 1", [boxId, input.currency, D(input.amount).toString()]);
+      if (waiting.rowCount) throw conflict('SEND_WAITING', 'هذا المبلغ أرسلته الإدارة وينتظر تأكيدك: اضغط «استلمت المبلغ» بدل تسجيله إيداعاً، حتى لا يُحسب مرتين');
+    } else {
       const bal = (await boxBalances(tx, boxId)).find((x) => x.currency === input.currency);
       if (D(bal?.balance ?? 0).lt(D(input.amount))) {
         throw unprocessable('INSUFFICIENT_CASH', `رصيد الصندوق بالـ ${input.currency} هو ${D(bal?.balance ?? 0).toFixed(2)} فقط`);
@@ -293,6 +310,8 @@ export async function voidMovement(ctx: Ctx, id: string, reason: string) {
     for (const l of legs) {
       await tx.query("UPDATE cash_movements SET status = 'void', void_reason = $2, voided_by = $3, voided_at = $4 WHERE id = $1", [l.id, reason.trim(), c.actor!.id, c.now()]);
     }
+    // undoing a confirmed send: the money is not in the box after all
+    await tx.query("UPDATE cash_sends SET status = 'cancelled', cancelled_by = $2, cancelled_at = $3, cancel_reason = $4 WHERE movement_id = $1", [id, c.actor!.id, c.now(), reason.trim()]);
     await audit(c, { action: 'cashbox.movement_void', entityType: 'cash_movements', entityId: id, reason });
     return { ok: true };
   });
@@ -337,9 +356,9 @@ export async function boxDetail(ctx: Ctx, boxId: string, f: { from?: string; to?
            FROM expenses e JOIN expense_categories ec ON ec.id = e.category_id LEFT JOIN orders o ON o.id = e.owner_order_id LEFT JOIN users u ON u.id = e.created_by
           WHERE e.cash_box_id = $1 AND e.expense_date >= $2 AND e.expense_date < $3
          UNION ALL
-         SELECT m.id, 'movement', m.kind, m.occurred_at, m.currency, (m.direction * m.amount)::text, m.status,
+         SELECT m.id, 'movement', CASE WHEN cs.id IS NOT NULL THEN 'management_send' ELSE m.kind END, m.occurred_at, m.currency, (m.direction * m.amount)::text, m.status,
                 concat_ws(' — ', NULLIF(m.recipient, ''), NULLIF(m.note, ''), CASE WHEN m.status = 'void' THEN 'أُلغيت: ' || m.void_reason END), NULL, NULL, u.full_name, NULL
-           FROM cash_movements m LEFT JOIN users u ON u.id = m.created_by
+           FROM cash_movements m LEFT JOIN users u ON u.id = m.created_by LEFT JOIN cash_sends cs ON cs.movement_id = m.id
           WHERE m.box_id = $1 AND m.occurred_at >= $2 AND m.occurred_at < $3
          UNION ALL
          SELECT k.id, 'closing', 'closing', k.closed_at, NULL, NULL, 'posted', concat_ws(' — ', k.ref, NULLIF(k.note, '')), NULL, NULL, u.full_name, k.lines
@@ -353,6 +372,7 @@ export async function boxDetail(ctx: Ctx, boxId: string, f: { from?: string; to?
     if (r.source === 'payment' && r.status === 'reversal') return 'عكس دفعة';
     if (r.source === 'payment') return r.type === 'delivery_collection' ? 'قبض عند التسليم' : r.type === 'refund' ? 'استرداد لعميل' : r.type === 'deposit' ? 'عربون' : 'دفعة عميل';
     if (r.source === 'expense') return r.type === 'adjustment' ? 'تعديل مصروف' : 'مصروف';
+    if (r.type === 'management_send') return 'مبلغ من الإدارة';
     if (r.source === 'movement') return MOVEMENT_LABEL[r.type as MovementKind] ?? r.type;
     return 'تسكير الصندوق';
   };
@@ -384,6 +404,8 @@ export async function closingPreview(ctx: Ctx, boxId: string) {
   return {
     expected: await boxBalances(q, boxId),
     since: last?.closed_at ?? null,
+    /** sent to the holder but not confirmed: if it is already in the drawer it must be confirmed BEFORE the count, or it would look like a surplus */
+    unconfirmedSends: await openSends(q, boxId),
     previous: last ? { ref: last.ref, closedAt: last.closed_at, lines: last.lines } : null,
     activity: {
       collections: await sum(`SELECT currency, SUM(${PAY_SIGNED})::text AS s FROM payments p WHERE cash_box_id = $1 AND status <> 'rejected' AND paid_at > $2 AND paid_at <= $3 GROUP BY currency`),

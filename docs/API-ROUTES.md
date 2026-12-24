@@ -213,6 +213,11 @@
 | GET | `/api/v1/cashboxes/:id/transfer-targets` | الصناديق التي يمكن التحويل إليها | staff | `cashbox.use` `cashbox.manage` |
 | POST | `/api/v1/cashboxes/:id/transfers` | تحويل نقد من هذا الصندوق إلى صندوق آخر (حركتان مرتبطتان، ليست مصروفاً ولا دخلاً) | staff | `cashbox.use` `cashbox.manage` |
 | POST | `/api/v1/cash-movements/:id/void` | إلغاء حركة صندوق أُدخلت خطأً (قبل التسكير فقط) | staff | `cashbox.manage` |
+| GET | `/api/v1/cash-sends` | المبالغ التي أرسلتها الإدارة لحاملي الصناديق (المندوب يرى ما أُرسل إليه فقط) | staff | `cashbox.use` `cashbox.manage` |
+| POST | `/api/v1/cashboxes/:id/sends` | إرسال مبلغ لحامل الصندوق خارج الطلبات — لا يدخل الرصيد قبل أن يؤكّد استلامه | staff | `cashbox.manage` |
+| POST | `/api/v1/cash-sends/:id/confirm` | حامل الصندوق يؤكّد استلام المبلغ فيدخل رصيده (مرة واحدة) | staff | `cashbox.use` `cashbox.manage` |
+| POST | `/api/v1/cash-sends/:id/problem` | حامل الصندوق يبلّغ أن المبلغ لم يصل أو وصل مختلفاً | staff | `cashbox.use` `cashbox.manage` |
+| POST | `/api/v1/cash-sends/:id/cancel` | إلغاء مبلغ مرسل لم يؤكَّد استلامه | staff | `cashbox.manage` |
 | POST | `/api/v1/cashboxes/:id/expenses` | مصروف مدفوع نقداً من الصندوق (يسجّله حامل الصندوق ويعتمده المحاسب) | staff | `cashbox.use` `cashbox.manage` |
 
 ### commissions

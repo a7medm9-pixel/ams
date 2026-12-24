@@ -10,13 +10,14 @@ import { MenuButton } from './kit';
 import { ROLE_LABEL } from './labels';
 import { useSession } from './session';
 import { useToast } from './toast';
+import { SendsBadge } from '@/views/cash-sends';
 
 interface NavItem {
   href: string;
   label: string;
   icon: IconName;
   show: (s: ReturnType<typeof useSession>) => boolean;
-  badge?: 'tasks';
+  badge?: 'tasks' | 'sends';
   /** appears in the phone bottom bar when the user can see it (first four visible) */
   mobile?: boolean;
 }
@@ -46,7 +47,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
   {
     group: 'المالية والتقارير',
     items: [
-      { href: '/app/cashbox', label: 'الصندوق', icon: 'dollar', show: (s) => s.canAny('cashbox.use', 'cashbox.manage'), mobile: true },
+      { href: '/app/cashbox', label: 'الصندوق', icon: 'dollar', show: (s) => s.canAny('cashbox.use', 'cashbox.manage'), badge: 'sends', mobile: true },
       { href: '/app/finance', label: 'المالية', icon: 'wallet', show: (s) => s.canAny('payments.view', 'expenses.view', 'settlements.manage', 'fx.manage', 'commissions.view_all', 'commissions.manage', 'commissions.view_own', 'shipments.expenses', 'purchases.pay_supplier'), mobile: true },
       { href: '/app/reports', label: 'التقارير', icon: 'chart', show: (s) => s.canAny('reports.view', 'reports.finance') },
     ],
@@ -193,6 +194,7 @@ export function Shell({ children }: { children: ReactNode }) {
                   <Icon name={i.icon} />
                   <span className="lbl">{i.label}</span>
                   {i.badge === 'tasks' && <TaskBadge />}
+                  {i.badge === 'sends' && <SendsBadge />}
                 </Link>
               ))}
             </div>
@@ -240,6 +242,7 @@ export function Shell({ children }: { children: ReactNode }) {
           <Link key={i.href} href={i.href} aria-current={active(i.href) ? 'page' : undefined}>
             <Icon name={i.icon} />
             {i.label}
+            {i.badge === 'sends' && <SendsBadge />}
           </Link>
         ))}
         <a
@@ -251,6 +254,7 @@ export function Shell({ children }: { children: ReactNode }) {
         >
           <Icon name="menu" />
           المزيد
+          {all.some((i) => i.badge === 'sends') && !mobile.some((i) => i.badge === 'sends') && <SendsBadge />}
         </a>
       </nav>
       <FormModal
