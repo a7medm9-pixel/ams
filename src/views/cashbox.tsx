@@ -199,7 +199,7 @@ function BoxPanel({ box, manager, onChanged, onEdit }: { box: BoxRow; manager: b
                       <td data-label="المبلغ" className="end">{r.amount != null && r.currency ? <Money v={r.amount} cur={r.currency} sign tone /> : '—'}</td>
                       <td data-label="بواسطة">{r.by ?? '—'}</td>
                       <td data-label="" className="end">
-                        {manager && r.source === 'movement' && r.status === 'posted' && r.type !== 'count_difference' && (
+                        {manager && r.source === 'movement' && r.status === 'posted' && r.type !== 'count_difference' && !(isHolder && r.type === 'management_send') && (
                           <button type="button" className="btn btn-sm btn-ghost" onClick={() => voidMove(r)}>إلغاء</button>
                         )}
                       </td>

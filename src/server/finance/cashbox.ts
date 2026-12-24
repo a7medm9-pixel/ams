@@ -302,6 +302,10 @@ export async function voidMovement(ctx: Ctx, id: string, reason: string) {
     if (!m) throw notFound('الحركة');
     if (m.status === 'void') throw conflict('ALREADY_VOID', 'الحركة ملغاة مسبقاً');
     if (m.kind === 'count_difference') throw conflict('FROM_CLOSING', 'فرق الجرد جزء من تسكير ولا يُلغى');
+    // money the holder confirmed receiving is not theirs to take back out of the balance, even if they also manage boxes
+    if ((await tx.query('SELECT 1 FROM cash_sends WHERE movement_id = $1 AND holder_id = $2', [id, c.actor!.id])).rowCount) {
+      throw forbidden('أكّدتَ استلام هذا المبلغ من الإدارة، فلا يُلغى إلا من طرف الإدارة');
+    }
     // a transfer is cancelled as a whole: both boxes must still be open for that day
     const legs = m.transfer_id
       ? (await tx.query<any>('SELECT * FROM cash_movements WHERE transfer_id = $1 ORDER BY id FOR UPDATE', [m.transfer_id])).rows

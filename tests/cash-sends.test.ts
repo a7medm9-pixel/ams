@@ -133,6 +133,21 @@ describe('money sent to the cashier outside of orders', () => {
     expect(await bal()).toBe('650.00');
   });
 
+  it('a holder who also manages boxes confirms like anyone else, but cannot make the send disappear', async () => {
+    const mine = (await saveBox(w.admin, { name: 'مع المحاسبة', holderId: w.ids.accountant })).id;
+    const total = async () => (await boxBalances(w.db, mine)).find((b) => b.currency === 'USD')?.balance ?? '0.00';
+    await expect(sendCash(w.accountant, mine, { amount: '70', currency: 'USD' })).rejects.toMatchObject({ code: 'OWN_BOX' });
+    const x = await sendCash(w.admin, mine, { amount: '70', currency: 'USD' });
+    await expect(cancelCashSend(w.accountant, x.id, 'لا داعي له')).rejects.toMatchObject({ status: 403 });
+    expect(await open()).toContain(x.id);
+    const c = await confirmCashSend(w.accountant, x.id);
+    expect(await total()).toBe('70.00');
+    await expect(voidMovement(w.accountant, c.movementId, 'تراجع')).rejects.toMatchObject({ status: 403 });
+    expect(await total()).toBe('70.00');
+    await voidMovement(w.admin, c.movementId, 'أكّد بالخطأ');
+    expect(await total()).toBe('0.00');
+  });
+
   it('refuses a send nobody could confirm, and the database protects what was sent', async () => {
     const empty = (await saveBox(w.accountant, { name: 'بلا حامل' })).id;
     await expect(sendCash(w.admin, empty, { amount: '5', currency: 'USD' })).rejects.toMatchObject({ code: 'NO_HOLDER' });

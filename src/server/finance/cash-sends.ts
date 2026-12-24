@@ -119,7 +119,9 @@ export async function cancelCashSend(ctx: Ctx, id: string, reason: string) {
   assertCan(ctx, 'cashbox.manage');
   if (!reason?.trim()) throw badRequest('REASON_REQUIRED', 'السبب مطلوب');
   return inTx({ ...ctx, reason }, async (tx, c) => {
-    const { s } = await lockSend(tx, c, id);
+    const { s, holder } = await lockSend(tx, c, id);
+    // a holder who also manages boxes must not make the reminder disappear on their own
+    if (holder) throw forbidden('المبلغ مرسل إليك: أكّد استلامه أو اضغط «في مشكلة». الإلغاء لمن أرسله');
     assertOpen(s);
     await tx.query("UPDATE cash_sends SET status = 'cancelled', cancelled_by = $2, cancelled_at = $3, cancel_reason = $4 WHERE id = $1", [id, c.actor!.id, c.now(), reason.trim()]);
     await audit(c, { action: 'cash_send.cancel', entityType: 'cash_sends', entityId: id, reason, after: { ref: s.ref } });
