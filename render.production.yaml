@@ -23,6 +23,8 @@ services:
     autoDeployTrigger: "off"
     dockerCommand: sh scripts/production-start.sh
     healthCheckPath: /api/v1/health
+    domains:
+      - asgroupsy.com # Render adds www.asgroupsy.com, which redirects here
     envVars:
       - key: DATABASE_URL
         fromDatabase:
@@ -38,9 +40,9 @@ services:
         generateValue: true
       - key: BACKUP_ENCRYPTION_KEY
         generateValue: true
-      # https://<your domain>, without a slash at the end
+      # the address in tracking links and sign-in checks: the domain above, without a slash at the end
       - key: APP_URL
-        sync: false
+        value: https://asgroupsy.com
       # first administrator: used once, while no administrator exists; delete the password after the first sign-in
       - key: ADMIN_BOOTSTRAP_USERNAME
         sync: false

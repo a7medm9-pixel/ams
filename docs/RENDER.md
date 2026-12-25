@@ -14,18 +14,17 @@
 
 ## الخطوات
 
-1. **النطاق:** يُشترى من Cloudflare ← Domain Registration ← Register Domains.
+1. **النطاق:** `asgroupsy.com` (مسجَّل لدى Cloudflare)، ومكتوب في `render.production.yaml` (`domains` و`APP_URL`). لتغييره عدّل القيمتين معاً.
 2. **الحاوية:** Cloudflare ← R2 ← أنشئ حاوية **خاصة** (لا تفعّل الوصول العام)، ثم Manage API tokens ← مفتاح بصلاحية **Object Read & Write** على هذه الحاوية فقط.
 3. **Render:** New ← Blueprint ← هذا المستودع ← في خانة **Blueprint Path** اكتب `render.production.yaml`. تظهر استمارة بالقيم التالية (تُكتب في Render فقط، ولا تُرسل في محادثة):
 
    | القيمة | ما تكتبه |
    |---|---|
-   | `APP_URL` | `https://<نطاقك>` بلا شرطة في الآخر |
    | `ADMIN_BOOTSTRAP_USERNAME` / `_NAME` | اسم الدخول (إنجليزي صغير) والاسم الكامل للمدير |
    | `ADMIN_BOOTSTRAP_PASSWORD` | كلمة مرور قوية؛ يُطلب تغييرها عند أول دخول |
    | `S3_ENDPOINT` / `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | من الخطوة 2 |
 
-4. **ربط النطاق:** Render ← خدمة `ams` ← Settings ← Custom Domains ← أضف النطاق. ثم في Cloudflare ← DNS أضف سجل CNAME الذي يعرضه Render بوضع **DNS only** (الغيمة الرمادية)، واحذف أي سجل AAAA. الشهادة تصدر تلقائياً.
+4. **ربط النطاق:** في Cloudflare ← النطاق ← SSL/TLS اختر **Full**. ثم DNS ← Records: احذف أي سجل AAAA، وأضف سجلَّي CNAME باسم `@` و`www`، الهدف في كليهما عنوان خدمة `ams` المنتهي بـ`onrender.com`، بوضع **DNS only** (الغيمة الرمادية). ثم Render ← خدمة `ams` ← Settings ← Custom Domains ← **Verify**. الشهادة تصدر تلقائياً.
 5. **أول دخول:** غيّر كلمة المرور وفعّل التحقق بخطوتين، ثم احذف `ADMIN_BOOTSTRAP_PASSWORD` من Environment.
 6. **احفظ المفتاحين خارج Render:** انسخ `APP_SECRET` و`BACKUP_ENCRYPTION_KEY` من Environment إلى مدير كلمات مرور. بدون الثاني لا تُفتح أي نسخة احتياطية.
 7. **تحقّق:** الإعدادات ← «حالة النظام والنسخ الاحتياطي»: «تخزين الملفات: سحابي دائم — يعمل»، والنسخة الاحتياطية «ناجحة ومُختبَرة بالاسترجاع»، و«نسخة خارج الخادم: محفوظة» (بعد دقائق من أول تشغيل).
