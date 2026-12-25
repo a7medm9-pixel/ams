@@ -17,6 +17,7 @@ import { randomUUID } from 'node:crypto';
 import { D, toUsd } from '@/lib/money';
 import { assertCan, audit, can, inTx, reader, type Ctx } from '../ctx';
 import type { Queryable, Tx } from '../db';
+import { ltr, pairRate } from '@/lib/exchange';
 import { nextRef, requireFx } from '../common';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../errors';
 import { withIdempotency } from '../idempotency';
@@ -34,7 +35,7 @@ export interface CashBox {
   currencies: string[];
 }
 
-export type MovementKind = 'opening' | 'owner_draw' | 'capital_transfer' | 'owner_deposit' | 'count_difference' | 'transfer_out' | 'transfer_in';
+export type MovementKind = 'opening' | 'owner_draw' | 'capital_transfer' | 'owner_deposit' | 'count_difference' | 'transfer_out' | 'transfer_in' | 'exchange_out' | 'exchange_in';
 export const MOVEMENT_LABEL: Record<MovementKind, string> = {
   opening: 'رصيد افتتاحي',
   owner_draw: 'سحب شخصي',
@@ -43,6 +44,8 @@ export const MOVEMENT_LABEL: Record<MovementKind, string> = {
   count_difference: 'فرق جرد عند التسكير',
   transfer_out: 'تحويل إلى صندوق آخر',
   transfer_in: 'تحويل من صندوق آخر',
+  exchange_out: 'تصريف عملة (خرج)',
+  exchange_in: 'تصريف عملة (دخل)',
 };
 
 /** The active box held by a user (a courier's collections go there automatically). */
@@ -254,7 +257,7 @@ export async function insertMovement(tx: Tx, c: Ctx, boxId: string, m: MovementI
   if (!s.get<string[]>('finance.currencies').includes(m.currency)) throw badRequest('CURRENCY_DISABLED', `العملة ${m.currency} غير مفعّلة`);
   const at = m.at ?? c.now();
   const fx = await requireFx(tx, m.currency, at);
-  const direction = m.direction ?? (m.kind === 'owner_draw' || m.kind === 'capital_transfer' || m.kind === 'transfer_out' ? -1 : 1);
+  const direction = m.direction ?? (m.kind === 'owner_draw' || m.kind === 'capital_transfer' || m.kind === 'transfer_out' || m.kind === 'exchange_out' ? -1 : 1);
   return (
     await tx.query<{ id: string }>(
       `INSERT INTO cash_movements(box_id, kind, direction, amount, currency, fx_rate, usd_amount, occurred_at, recipient, note, closing_id, created_by, transfer_id, counterpart_box_id)
@@ -329,6 +332,55 @@ export async function transferCash(ctx: Ctx, fromBoxId: string, input: TransferI
   });
 }
 
+export interface ExchangeInput {
+  fromCurrency: string;
+  fromAmount: string | number;
+  toCurrency: string;
+  toAmount: string | number;
+  /** the exchange office, or who changed it */
+  place?: string | null;
+  note?: string | null;
+  /** the rate is far from the system's and the person has confirmed the two amounts */
+  confirmRate?: boolean;
+  idempotencyKey?: string | null;
+}
+/** Beyond this distance from the system's rate the two amounts are probably mistyped (a zero too many). */
+const RATE_TOLERANCE = 0.1;
+
+/** Cash changed at an exchange office: one currency leaves the box and another comes in, with the real amounts. Not an expense, not income. */
+export async function exchangeCash(ctx: Ctx, boxId: string, input: ExchangeInput) {
+  if (input.fromCurrency === input.toCurrency) throw badRequest('SAME_CURRENCY', 'اختر عملتين مختلفتين');
+  const from = D(input.fromAmount);
+  const to = D(input.toAmount);
+  if (from.isNaN() || to.isNaN() || from.lte(0) || to.lte(0)) throw badRequest('INVALID_AMOUNT', 'المبلغ يجب أن يكون أكبر من صفر');
+  return withIdempotency(ctx, { scope: 'cashbox.exchange', key: input.idempotencyKey, payload: { boxId, ...input, confirmRate: undefined, idempotencyKey: undefined } }, async (tx, c) => {
+    const b = await loadBox(tx, boxId, true);
+    assertBoxAccess(c, b);
+    await assertBoxWritable(tx, boxId, c.now());
+    const bal = D((await boxBalances(tx, boxId)).find((x) => x.currency === input.fromCurrency)?.balance ?? 0);
+    if (bal.lt(from)) throw unprocessable('INSUFFICIENT_CASH', `رصيد الصندوق بالـ ${input.fromCurrency} هو ${bal.toFixed(2)} فقط`);
+    const rate = pairRate({ amount: from.toNumber(), currency: input.fromCurrency }, { amount: to.toNumber(), currency: input.toCurrency })!;
+    if (!input.confirmRate) {
+      const fxFrom = D(await requireFx(tx, input.fromCurrency, c.now()));
+      const fxTo = D(await requireFx(tx, input.toCurrency, c.now()));
+      const ratio = to.div(from).div(fxTo.div(fxFrom)); // 1 = exactly the system's rate
+      if (ratio.gt(1 + RATE_TOLERANCE) || ratio.lt(1 / (1 + RATE_TOLERANCE))) {
+        const system = pairRate({ amount: fxFrom.toNumber(), currency: input.fromCurrency }, { amount: fxTo.toNumber(), currency: input.toCurrency })!;
+        throw conflict('RATE_FAR', `بهذين المبلغين يصير السعر ${ltr(rate)}، وسعر النظام ${ltr(system)}. تأكّد من المبلغين قبل الحفظ`);
+      }
+    }
+    const transferId = randomUUID();
+    const legs = { recipient: input.place, note: input.note, transferId };
+    const outId = await insertMovement(tx, c, boxId, { kind: 'exchange_out', amount: input.fromAmount, currency: input.fromCurrency, ...legs });
+    await insertMovement(tx, c, boxId, { kind: 'exchange_in', amount: input.toAmount, currency: input.toCurrency, ...legs });
+    await audit(c, {
+      action: 'cashbox.exchange', entityType: 'cash_movements', entityId: outId,
+      after: { boxId, out: `${from.toString()} ${input.fromCurrency}`, in: `${to.toString()} ${input.toCurrency}`, rate, place: input.place ?? null },
+    });
+    return { id: outId, transferId, rate };
+  });
+}
+
 /** Boxes this box can hand cash to (active, other than itself). */
 export async function transferTargets(ctx: Ctx, boxId: string) {
   const q = reader(ctx);
@@ -354,7 +406,7 @@ export async function voidMovement(ctx: Ctx, id: string, reason: string) {
     if ((await tx.query('SELECT 1 FROM cash_sends WHERE movement_id = $1 AND holder_id = $2', [id, c.actor!.id])).rowCount) {
       throw forbidden('أكّدتَ استلام هذا المبلغ من الإدارة، فلا يُلغى إلا من طرف الإدارة');
     }
-    // a transfer is cancelled as a whole: both boxes must still be open for that day
+    // a transfer or an exchange is cancelled as a whole: every box in it must still be open for that day
     const legs = m.transfer_id
       ? (await tx.query<any>('SELECT * FROM cash_movements WHERE transfer_id = $1 ORDER BY id FOR UPDATE', [m.transfer_id])).rows
       : [m];
@@ -432,6 +484,22 @@ export async function boxDetail(ctx: Ctx, boxId: string, f: { from?: string; to?
     id: r.id, source: r.source, type: r.type, label: label(r), at: r.at, currency: r.currency, amount: r.amount == null ? null : D(r.amount).toFixed(2), status: r.status,
     details: r.details || null, orderId: r.order_id, orderRef: r.order_ref, by: r.by, lines: r.lines ?? undefined,
   }));
+  // an exchange says what it was changed for, and at which rate
+  const exchanged = rows.filter((r) => r.type === 'exchange_out' || r.type === 'exchange_in').map((r) => r.id);
+  if (exchanged.length) {
+    const pairs = (
+      await q.query<{ id: string; amount: string; currency: string; other: string; other_currency: string }>(
+        `SELECT m.id, m.amount::text AS amount, m.currency::text AS currency, o.amount::text AS other, o.currency::text AS other_currency
+           FROM cash_movements m JOIN cash_movements o ON o.transfer_id = m.transfer_id AND o.id <> m.id WHERE m.id = ANY($1::uuid[])`,
+        [exchanged],
+      )
+    ).rows;
+    for (const p of pairs) {
+      const row = ledger.find((l) => l.source === 'movement' && l.id === p.id)!;
+      const rate = pairRate({ amount: Number(p.amount), currency: p.currency }, { amount: Number(p.other), currency: p.other_currency })!;
+      row.details = [`مقابل ${ltr(`${Number(p.other).toLocaleString('en-US')} ${p.other_currency}`)}`, `السعر ${ltr(rate)}`, row.details].filter(Boolean).join(' — ');
+    }
+  }
   const holder = b.holder_id ? (await q.query<{ full_name: string }>('SELECT full_name FROM users WHERE id = $1', [b.holder_id])).rows[0]?.full_name ?? null : null;
   const last = await lastClosing(q, boxId);
   return {
@@ -465,6 +533,8 @@ export async function closingPreview(ctx: Ctx, boxId: string) {
       toOwner: await sum(`SELECT currency, SUM(amount)::text AS s FROM cash_movements WHERE box_id = $1 AND status = 'posted' AND kind IN ('owner_draw','capital_transfer') AND occurred_at > $2 AND occurred_at <= $3 GROUP BY currency`),
       deposits: await sum(`SELECT currency, SUM(amount)::text AS s FROM cash_movements WHERE box_id = $1 AND status = 'posted' AND kind IN ('owner_deposit','opening') AND occurred_at > $2 AND occurred_at <= $3 GROUP BY currency`),
       transfersIn: await sum(`SELECT currency, SUM(amount)::text AS s FROM cash_movements WHERE box_id = $1 AND status = 'posted' AND kind = 'transfer_in' AND occurred_at > $2 AND occurred_at <= $3 GROUP BY currency`),
+      exchangedIn: await sum(`SELECT currency, SUM(amount)::text AS s FROM cash_movements WHERE box_id = $1 AND status = 'posted' AND kind = 'exchange_in' AND occurred_at > $2 AND occurred_at <= $3 GROUP BY currency`),
+      exchangedOut: await sum(`SELECT currency, SUM(amount)::text AS s FROM cash_movements WHERE box_id = $1 AND status = 'posted' AND kind = 'exchange_out' AND occurred_at > $2 AND occurred_at <= $3 GROUP BY currency`),
       transfersOut: await sum(`SELECT currency, SUM(amount)::text AS s FROM cash_movements WHERE box_id = $1 AND status = 'posted' AND kind = 'transfer_out' AND occurred_at > $2 AND occurred_at <= $3 GROUP BY currency`),
     },
   };

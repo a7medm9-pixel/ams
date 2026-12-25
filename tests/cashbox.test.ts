@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
+import { ltr } from '@/lib/exchange';
 import {
-  boxBalances, boxDetail, closeBox, closingPreview, enterOpening, listBoxes, listClosings, recordMovement, saveBox, transferCash, transferTargets, voidMovement,
+  boxBalances, boxDetail, closeBox, closingPreview, enterOpening, exchangeCash, listBoxes, listClosings, recordMovement, saveBox, transferCash, transferTargets, voidMovement,
 } from '@/server/finance/cashbox';
 import { approveExpense, listExpenses, recordExpense, voidExpense } from '@/server/finance/expenses';
 import { setFxRate } from '@/server/finance/fx';
@@ -208,6 +209,37 @@ describe('one box, several currencies', () => {
       { currency: 'USD', expected: '30.00', counted: '30.00', difference: '0.00' },
     ]);
     expect((await cards()).balances).toEqual([{ currency: 'USD', balance: '30.00' }, { currency: 'SYP', balance: '699000.00' }]);
+  });
+
+  it('the holder changes pounds for dollars: one balance goes down, the other up, and nothing is an expense', async () => {
+    const before = await expensesTotal();
+    const swap = (x: object) => exchangeCash(w.courier2, b2, { fromCurrency: 'SYP', fromAmount: '360000', toCurrency: 'USD', toAmount: '30', ...x });
+    await expect(swap({ fromAmount: '699001' })).rejects.toMatchObject({ code: 'INSUFFICIENT_CASH' });
+    await expect(swap({ toCurrency: 'SYP' })).rejects.toMatchObject({ code: 'SAME_CURRENCY' });
+    await expect(swap({ toAmount: '0' })).rejects.toMatchObject({ code: 'INVALID_AMOUNT' });
+    await expect(exchangeCash(w.courier, b2, { fromCurrency: 'SYP', fromAmount: '12000', toCurrency: 'USD', toAmount: '1' })).rejects.toMatchObject({ status: 404 });
+    // a zero too many (system rate 12,000): asks first
+    await expect(swap({ toAmount: '300' })).rejects.toMatchObject({ code: 'RATE_FAR', message: expect.stringContaining('1 USD = 1,200 SYP') });
+    await expect(swap({ toAmount: '3' })).rejects.toMatchObject({ code: 'RATE_FAR' });
+    expect((await cards()).balances).toEqual([{ currency: 'USD', balance: '30.00' }, { currency: 'SYP', balance: '699000.00' }]);
+
+    const e = await swap({ place: 'مكتب الصرافة' });
+    expect(e.rate).toBe('1 USD = 12,000 SYP');
+    expect((await cards()).balances).toEqual([{ currency: 'USD', balance: '60.00' }, { currency: 'SYP', balance: '339000.00' }]);
+    expect(await expensesTotal()).toBe(before);
+    const legs = (await boxDetail(w.courier2, b2)).ledger.filter((r) => r.type.startsWith('exchange'));
+    expect(legs.map((r) => [r.type, r.currency, r.amount]).sort()).toEqual([['exchange_in', 'USD', '30.00'], ['exchange_out', 'SYP', '-360000.00']]);
+    expect(legs.find((r) => r.type === 'exchange_out')!.details).toBe(`مقابل ${ltr('30 USD')} — السعر ${ltr('1 USD = 12,000 SYP')} — مكتب الصرافة`);
+    const act = (await closingPreview(w.courier2, b2)).activity;
+    expect([act.exchangedOut, act.exchangedIn]).toEqual([[{ currency: 'SYP', amount: '360000.00' }], [{ currency: 'USD', amount: '30.00' }]]);
+
+    // back again at a different real rate, confirmed; then a manager cancels it as a whole
+    const back = await exchangeCash(w.courier2, b2, { fromCurrency: 'USD', fromAmount: '10', toCurrency: 'SYP', toAmount: '150000', confirmRate: true });
+    expect((await cards()).balances.map((x) => x.balance)).toEqual(['50.00', '489000.00']);
+    await voidMovement(w.accountant, back.id, 'مبلغ خطأ');
+    expect((await cards()).balances.map((x) => x.balance)).toEqual(['60.00', '339000.00']);
+    await voidMovement(w.accountant, e.id, 'إلغاء للاختبار');
+    expect((await cards()).balances.map((x) => x.balance)).toEqual(['30.00', '699000.00']);
   });
 
   it('a currency can be added to the box later; a used one stays visible after it is taken off the list', async () => {

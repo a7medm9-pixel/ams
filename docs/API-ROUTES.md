@@ -213,6 +213,7 @@
 | POST | `/api/v1/cashboxes/:id/movements` | سحب شخصي / تسليم للإدارة (تدوير رأس المال) / إيداع — ليست مصاريف | staff | `cashbox.use` `cashbox.manage` |
 | GET | `/api/v1/cashboxes/:id/transfer-targets` | الصناديق التي يمكن التحويل إليها | staff | `cashbox.use` `cashbox.manage` |
 | POST | `/api/v1/cashboxes/:id/transfers` | تحويل نقد من هذا الصندوق إلى صندوق آخر (حركتان مرتبطتان، ليست مصروفاً ولا دخلاً) | staff | `cashbox.use` `cashbox.manage` |
+| POST | `/api/v1/cashboxes/:id/exchanges` | تصريف عملة داخل الصندوق نفسه (خرج مبلغ بعملة ودخل بدله مبلغ بعملة أخرى) — ليس مصروفاً ولا دخلاً | staff | `cashbox.use` `cashbox.manage` |
 | POST | `/api/v1/cash-movements/:id/void` | إلغاء حركة صندوق أُدخلت خطأً (قبل التسكير فقط) | staff | `cashbox.manage` |
 | GET | `/api/v1/cash-sends` | المبالغ التي أرسلتها الإدارة لحاملي الصناديق (المندوب يرى ما أُرسل إليه فقط) | staff | `cashbox.use` `cashbox.manage` |
 | POST | `/api/v1/cashboxes/:id/sends` | إرسال مبلغ لحامل الصندوق خارج الطلبات — لا يدخل الرصيد قبل أن يؤكّد استلامه | staff | `cashbox.manage` |

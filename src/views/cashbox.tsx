@@ -1,7 +1,8 @@
 'use client';
 import Link from 'next/link';
 import { useState } from 'react';
-import { api, newKey } from '@/ui/api';
+import { pairRate } from '@/lib/exchange';
+import { api, ApiError, newKey } from '@/ui/api';
 import { AttachmentField, type UploadedFile } from '@/ui/attachments';
 import { Checkbox, FormModal, Field, NumberInput, Textarea, useMutation } from '@/ui/forms';
 import { fmtDateTime, fmtMoney, fmtNum, normalizeNumberInput, timeAgo } from '@/ui/format';
@@ -27,7 +28,7 @@ interface Detail { box: Omit<BoxRow, 'openingDone' | 'balances' | 'lastClosing' 
 interface Preview {
   expected: Balance[]; since: string | null;
   unconfirmedSends: { currency: string; amount: string }[];
-  activity: Record<'collections' | 'expenses' | 'toOwner' | 'deposits' | 'transfersIn' | 'transfersOut', { currency: string; amount: string }[]>;
+  activity: Record<'collections' | 'expenses' | 'toOwner' | 'deposits' | 'transfersIn' | 'transfersOut' | 'exchangedIn' | 'exchangedOut', { currency: string; amount: string }[]>;
 }
 interface ClosingRow { id: string; ref: string; closed_at: string; lines: ClosingLine[]; note: string | null; closed_by_name: string | null }
 
@@ -108,7 +109,7 @@ function BoxPanel({ box, manager, onChanged, onEdit }: { box: BoxRow; manager: b
   const m = useMutation();
   const detail = useApi<Detail>(`/cashboxes/${box.id}`);
   const closings = useApi<ClosingRow[]>(`/cashboxes/${box.id}/closings`);
-  const [dlg, setDlg] = useState<'close' | 'move' | 'expense' | 'send' | null>(null);
+  const [dlg, setDlg] = useState<'close' | 'move' | 'expense' | 'send' | 'exchange' | null>(null);
   const [opening, setOpening] = useState<string | null>(null);
   const isHolder = s.user.id === box.holderId;
   const canWrite = box.isActive && (manager || isHolder);
@@ -120,7 +121,7 @@ function BoxPanel({ box, manager, onChanged, onEdit }: { box: BoxRow; manager: b
   const balances = detail.data?.balances ?? box.balances;
 
   const voidMove = async (r: LedgerRow) => {
-    const reason = await confirm.askReason({ title: `إلغاء «${r.label}»`, message: 'تُلغى الحركة ويرجع أثرها على الرصيد. يبقى السجل ظاهراً كملغى.', confirmLabel: 'إلغاء الحركة', danger: true, label: 'السبب', min: 3 });
+    const reason = await confirm.askReason({ title: `إلغاء «${r.label}»`, message: r.type.startsWith('exchange') ? 'يُلغى التصريف كله: يرجع المبلغان كما كانا قبله. يبقى السجل ظاهراً كملغى.' : 'تُلغى الحركة ويرجع أثرها على الرصيد. يبقى السجل ظاهراً كملغى.', confirmLabel: 'إلغاء الحركة', danger: true, label: 'السبب', min: 3 });
     if (reason === null) return;
     await m.run(() => api.post(`/cash-movements/${r.id}/void`, { reason }), { ok: 'أُلغيت الحركة', after: refresh });
   };
@@ -171,6 +172,7 @@ function BoxPanel({ box, manager, onChanged, onEdit }: { box: BoxRow; manager: b
             <div className="row-nowrap" style={{ gap: '.5rem', flexWrap: 'wrap' }}>
               <button type="button" className="btn btn-primary" onClick={() => setDlg('close')}><Icon name="lock" size={16} /> تسكير الصندوق</button>
               <button type="button" className="btn" onClick={() => setDlg('expense')}><Icon name="receipt" size={16} /> مصروف من الصندوق</button>
+              <button type="button" className="btn" onClick={() => setDlg('exchange')}><Icon name="refresh" size={16} /> تصريف عملة</button>
               <button type="button" className="btn" onClick={() => setDlg('move')}><Icon name="swap" size={16} /> تسليم / سحب / تحويل</button>
               {manager && box.holderId && !isHolder && <button type="button" className="btn" onClick={() => setDlg('send')}><Icon name="wallet" size={16} /> إرسال مبلغ للكاشير</button>}
             </div>
@@ -268,6 +270,7 @@ function BoxPanel({ box, manager, onChanged, onEdit }: { box: BoxRow; manager: b
       </Card>
 
       {opening && <OpeningDialog box={box} currency={opening} onClose={() => setOpening(null)} onDone={refresh} />}
+      {dlg === 'exchange' && <ExchangeDialog box={box} balances={balances} onClose={() => setDlg(null)} onDone={refresh} />}
       {dlg === 'close' && <CloseDialog box={box} onClose={() => setDlg(null)} onDone={refresh} />}
       {dlg === 'send' && <SendCashDialog box={box} onClose={() => setDlg(null)} onDone={refresh} />}
       {dlg === 'move' && <MoveDialog box={box} canDeposit={isHolder || !box.holderId} balances={balances} onClose={() => setDlg(null)} onDone={refresh} />}
@@ -338,6 +341,8 @@ function CloseDialog({ box, onClose, onDone }: { box: BoxRow; onClose: () => voi
                 <tr><td>مصاريف من الصندوق</td><td className="end"><Amounts rows={act.expenses} /></td></tr>
                 <tr><td>تسليم للإدارة وسحوبات</td><td className="end"><Amounts rows={act.toOwner} /></td></tr>
                 <tr><td>إيداعات ومبالغ من الإدارة</td><td className="end"><Amounts rows={act.deposits} /></td></tr>
+                {(act.exchangedOut?.length ?? 0) > 0 && <tr><td>تصريف عملة: خرج</td><td className="end"><Amounts rows={act.exchangedOut} /></td></tr>}
+                {(act.exchangedIn?.length ?? 0) > 0 && <tr><td>تصريف عملة: دخل</td><td className="end"><Amounts rows={act.exchangedIn} /></td></tr>}
                 {(act.transfersIn?.length ?? 0) > 0 && <tr><td>تحويلات من صناديق أخرى</td><td className="end"><Amounts rows={act.transfersIn} /></td></tr>}
                 {(act.transfersOut?.length ?? 0) > 0 && <tr><td>تحويلات إلى صناديق أخرى</td><td className="end"><Amounts rows={act.transfersOut} /></td></tr>}
               </tbody>
@@ -398,6 +403,63 @@ function MoveDialog({ box, balances, canDeposit, onClose, onDone }: { box: BoxRo
         onDone();
       }}
     />
+  );
+}
+
+// ───────────── one currency of the box changed for another ─────────────
+function ExchangeDialog({ box, balances, onClose, onDone }: { box: BoxRow; balances: Balance[]; onClose: () => void; onDone: () => void }) {
+  const s = useSession();
+  const { confirm } = useConfirm();
+  const currencies = boxFirst(box, s.list('finance.currencies', ['USD']));
+  const [idem] = useState(() => newKey('exc'));
+  const n = (x: unknown) => Number(normalizeNumberInput(String(x ?? '')));
+  const from = currencies.find((c) => c !== 'USD') ?? currencies[0];
+  return (
+    <FormModal
+      open
+      title="تصريف عملة"
+      description="ينقص المبلغ الأول من رصيد عملته، ويزيد الثاني في رصيد عملته. ليس مصروفاً ولا يؤثر على الربح."
+      initial={{ fromAmount: '', fromCurrency: from, toAmount: '', toCurrency: currencies.includes('USD') && from !== 'USD' ? 'USD' : currencies.find((c) => c !== from) ?? from, place: '', note: '' }}
+      fields={[
+        { name: 'fromAmount', label: 'المبلغ الذي أعطيته', type: 'money', currencyName: 'fromCurrency', currencies, required: true },
+        { name: 'toAmount', label: 'المبلغ الذي أخذته', type: 'money', currencyName: 'toCurrency', currencies, required: true },
+        { name: 'place', label: 'عند من', placeholder: 'مثلاً: مكتب الصرافة', maxLength: 160 },
+        { name: 'note', label: 'ملاحظة', maxLength: 1000 },
+      ]}
+      validate={(v) => {
+        if (v.fromCurrency === v.toCurrency) return 'اختر عملتين مختلفتين';
+        if (!(n(v.fromAmount) > 0) || !(n(v.toAmount) > 0)) return 'أدخل مبلغاً أكبر من صفر';
+        const bal = Number(balances.find((b) => b.currency === v.fromCurrency)?.balance ?? 0);
+        return n(v.fromAmount) > bal + 1e-9 ? `رصيد الصندوق بالـ ${v.fromCurrency} هو ${fmtNum(bal, 2)} فقط` : null;
+      }}
+      submitLabel="حفظ التصريف"
+      onClose={onClose}
+      onSubmit={async (v) => {
+        const body = {
+          fromCurrency: v.fromCurrency, fromAmount: normalizeNumberInput(String(v.fromAmount)), toCurrency: v.toCurrency, toAmount: normalizeNumberInput(String(v.toAmount)),
+          place: v.place || null, note: v.note || null,
+        };
+        try {
+          await api.post(`/cashboxes/${box.id}/exchanges`, body, { idem });
+        } catch (err) {
+          if (!(err instanceof ApiError) || err.code !== 'RATE_FAR') throw err;
+          if (!(await confirm({ title: 'السعر بعيد عن سعر النظام', message: err.message, confirmLabel: 'المبلغان صحيحان' }))) throw err;
+          await api.post(`/cashboxes/${box.id}/exchanges`, { ...body, confirmRate: true }, { idem });
+        }
+        onDone();
+      }}
+    >
+      {(v) => {
+        const bal = balances.find((b) => b.currency === v.fromCurrency)?.balance ?? '0';
+        const rate = pairRate({ amount: n(v.fromAmount), currency: v.fromCurrency }, { amount: n(v.toAmount), currency: v.toCurrency });
+        return (
+          <div className="small muted" style={{ marginTop: '.8rem', display: 'grid', gap: '.2rem' }} aria-live="polite">
+            <div>الموجود بالـ {v.fromCurrency}: <b><Money v={bal} cur={v.fromCurrency} /></b></div>
+            {rate && <div>السعر: <b className="ltr">{rate}</b></div>}
+          </div>
+        );
+      }}
+    </FormModal>
   );
 }
 

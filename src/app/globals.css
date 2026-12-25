@@ -293,7 +293,10 @@ table.table { width: 100%; border-collapse: collapse; font-size: .9rem; }
   .table.stackable tr:last-child { border-bottom: 0; }
   .table.stackable td { border: 0; padding: .2rem 0; display: flex; justify-content: space-between; gap: .75rem; align-items: baseline; text-align: end; }
   .table.stackable td::before { content: attr(data-label); color: var(--muted); font-size: .78rem; font-weight: 700; flex: none; text-align: start; }
-  .table.stackable td[data-label=''], .table.stackable td:not([data-label])::before { display: none; }
+  .table.stackable td[data-label='']::before, .table.stackable td:not([data-label])::before { display: none; }
+  /* cells without a label hold the row's buttons (or a total's title): shown, unless there is nothing in them */
+  .table.stackable td[data-label=''] { justify-content: flex-end; flex-wrap: wrap; }
+  .table.stackable td[data-label='']:empty { display: none; }
   .table.stackable td.primary { font-weight: 700; font-size: 1rem; padding-bottom: .3rem; }
   .table.stackable td.hide-m { display: none; }
   .table-toolbar .input, .table-toolbar .select { flex: 1 1 140px; }
