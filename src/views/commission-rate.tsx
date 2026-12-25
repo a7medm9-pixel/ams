@@ -118,7 +118,7 @@ function RateForm({ data, onSaved }: { data: RateInfo; onSaved: () => void }) {
         />
         <p className="small muted" style={{ marginBottom: 0 }}>
           سعر الشراء هنا هو الذي يكتبه المندوب في الطلب. المصاريف التي تُخصم هي المسجّلة على الطلب نفسه أو على شحنة تحمل هذا الطلب وحده، وتُحدَّد أنواعها من تبويب «فئات المصاريف».{' '}
-          <Link href="/app/commissions">كشوف العمولات</Link>
+          <Link href="/app/finance/commissions">كشوف العمولات</Link>
         </p>
       </Card>
     </div>
