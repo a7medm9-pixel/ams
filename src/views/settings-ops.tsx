@@ -536,7 +536,8 @@ interface SystemStatusT {
     intervalHours: number;
     retentionDays: number;
     restoreTestAvailable: boolean;
-    last: { at: string; ok: boolean; file?: string; bytes?: number; verified?: boolean | null; error?: string } | null;
+    offsite: boolean;
+    last: { at: string; ok: boolean; file?: string; bytes?: number; verified?: boolean | null; offsite?: boolean | null; error?: string } | null;
   };
   security: { trustProxy: boolean; production: boolean; cronHook: boolean };
   storage: { mode: 'disk' | 'object'; bucket: string | null; host: string | null; ok: boolean; error: string | null };
@@ -574,6 +575,7 @@ export function SystemTab() {
               ['الملف', last?.file ? <span className="ltr">{last.file}</span> : '—'],
               ['الحجم', last?.bytes ? `${fmtNum(last.bytes / 1024 / 1024, 2)} MB` : '—'],
               ['اختبار الاسترجاع', last?.verified === true ? 'نجح' : last?.verified === false ? 'فشل' : b.restoreTestAvailable ? 'يُجرى مع كل نسخة' : 'غير مُهيّأ (BACKUP_VERIFY_URL)'],
+              ['نسخة خارج الخادم', last?.offsite === true ? 'محفوظة' : last?.offsite === false ? 'لم تُحفظ' : b.offsite ? 'تُرفع مع كل نسخة' : 'غير مُهيّأة'],
               ['الدورية', b.configured ? `كل ${fmtNum(b.intervalHours)} ساعة — الاحتفاظ ${fmtNum(b.retentionDays)} يوماً` : '—'],
               last?.error ? ['الخطأ', <span key="e" className="neg">{last.error}</span>] : ['', undefined],
             ]}

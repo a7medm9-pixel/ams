@@ -1,0 +1,61 @@
+# The REAL system of AS GROUP on Render (paid plans). render.yaml is the free trial with invented data — keep the two apart.
+# Create it: Render Dashboard → New → Blueprint → this repository → Blueprint Path: render.production.yaml. Steps: docs/RENDER.md
+#   • cost at the time of writing: web 7 $ + database 6 $ + 0.30 $ storage per month, before taxes;
+#   • Render asks for the values marked `sync: false` in its own form. Never write them in this file or in a chat;
+#   • Render's servers keep no files: uploads and the encrypted daily backups go to a private Cloudflare R2 bucket;
+#   • auto-deploy is off: an update is tried on the trial first, then deployed here on purpose.
+databases:
+  - name: ams-db
+    plan: 0.1c-256mb
+    diskSizeGB: 1 # can grow later, never shrink
+    region: frankfurt
+    postgresMajorVersion: "16" # the same major version as pg_dump in the Dockerfile
+    databaseName: ams
+    user: ams
+    ipAllowList: [] # reachable only from the services of this account, not from the internet
+
+services:
+  - type: web
+    name: ams
+    runtime: docker
+    plan: 0.5c-512mb
+    region: frankfurt
+    autoDeployTrigger: "off"
+    dockerCommand: sh scripts/production-start.sh
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: ams-db
+          property: connectionString
+      # the restore test of each backup creates a temporary database on the same server and drops it
+      - key: BACKUP_VERIFY_URL
+        fromDatabase:
+          name: ams-db
+          property: connectionString
+      # copy these two generated values to a safe place outside Render: without them a backup cannot be restored completely
+      - key: APP_SECRET
+        generateValue: true
+      - key: BACKUP_ENCRYPTION_KEY
+        generateValue: true
+      # https://<your domain>, without a slash at the end
+      - key: APP_URL
+        sync: false
+      # first administrator: used once, while no administrator exists; delete the password after the first sign-in
+      - key: ADMIN_BOOTSTRAP_USERNAME
+        sync: false
+      - key: ADMIN_BOOTSTRAP_NAME
+        sync: false
+      - key: ADMIN_BOOTSTRAP_PASSWORD
+        sync: false
+      # private Cloudflare R2 bucket (token: Object Read & Write on this bucket only)
+      - key: S3_ENDPOINT
+        sync: false
+      - key: S3_ACCESS_KEY_ID
+        sync: false
+      - key: S3_SECRET_ACCESS_KEY
+        sync: false
+      - key: TRUST_PROXY
+        value: "1"
+      - key: WORKER_INTERVAL_SEC
+        value: "60"

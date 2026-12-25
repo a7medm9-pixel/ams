@@ -1,6 +1,6 @@
 import './load-env';
 import { getDb } from '../src/server/db';
-import { backupConfigFromEnv } from '../src/server/ops/backup-job';
+import { backupConfigFromEnv, storeOffsite } from '../src/server/ops/backup-job';
 import { BackupError, createBackup, pruneBackups, recordBackupStatus, verifyBackup } from '../src/server/ops/backup';
 
 /**
@@ -8,6 +8,7 @@ import { BackupError, createBackup, pruneBackups, recordBackupStatus, verifyBack
  *   npm run db:backup                 → backup + restore test (+ retention clean-up)
  *   npm run db:backup -- --no-verify  → skip the restore test (not recommended)
  *   npm run db:backup -- --verify-only <file.amsbak>   → only run the restore test on an existing backup
+ * When object storage is configured (S3_* or BACKUP_S3_*), the encrypted file is also stored there, outside the server.
  * Needs BACKUP_ENCRYPTION_KEY. Keep the key OUTSIDE the server and outside the backup folder: without it a backup cannot be opened.
  * PostgreSQL backups need pg_dump / pg_restore (postgresql-client) and, for the restore test, BACKUP_VERIFY_URL
  * (e.g. postgres://user:pass@host:5432/postgres — an account allowed to CREATE DATABASE; a temporary database is created and dropped).
@@ -39,8 +40,17 @@ async function main() {
         report(v.check.ok, v.manifest.createdAt, v.check.problems, v.check.counts, v.check.files);
       }
     }
-    const ok = verified !== false;
-    await recordBackupStatus(db, { at: new Date().toISOString(), ok, file: b.file.split('/').pop(), bytes: b.bytes, verified, ...(ok ? {} : { error: 'فشل اختبار الاسترجاع' }) });
+    let ok = verified !== false;
+    let error = ok ? undefined : 'فشل اختبار الاسترجاع';
+    let offsite: boolean | null = null;
+    if (ok) {
+      const o = await storeOffsite(cfg, b.file);
+      offsite = o.offsite;
+      if (o.error) [ok, error] = [false, o.error];
+      console.log(o.offsite ? '✔ حُفظت نسخة خارج الخادم.' : o.error ? `✘ ${o.error}` : '⚠ لا يوجد تخزين خارجي مُهيّأ: النسخة على هذا الخادم فقط.');
+      if (o.removed.length) console.log(`تم حذف ${o.removed.length} نسخة قديمة من التخزين الخارجي.`);
+    }
+    await recordBackupStatus(db, { at: new Date().toISOString(), ok, file: b.file.split('/').pop(), bytes: b.bytes, verified, offsite, ...(error ? { error } : {}) });
     if (ok) {
       const removed = await pruneBackups(cfg.dir, cfg.retentionDays);
       if (removed.length) console.log(`تم حذف ${removed.length} نسخة أقدم من ${cfg.retentionDays} يوماً.`);

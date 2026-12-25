@@ -59,7 +59,9 @@ npm run db:seed:demo -- --out ../demo-creds.json   # يرفض قاعدة غير 
 
 ## النشر للإنتاج
 
-الطريق الموصى به: Docker Compose (PostgreSQL + web + worker) خلف وكيل عكسي بـ HTTPS — الخطوات الكاملة في [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
+على Render: [`docs/RENDER.md`](docs/RENDER.md) (ملف `render.production.yaml`).
+
+على خادم خاص: Docker Compose (PostgreSQL + web + worker) خلف وكيل عكسي بـ HTTPS — الخطوات الكاملة في [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
 
 ```bash
 cp .env.example .env     # املأ POSTGRES_PASSWORD و APP_SECRET و APP_URL و BACKUP_ENCRYPTION_KEY

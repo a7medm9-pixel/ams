@@ -1,7 +1,6 @@
 # syntax=docker/dockerfile:1
 # AS GROUP Management System — production image (web + worker use the same image).
-# NOTE: written and reviewed, but this build environment had no Docker daemon, so the image itself has NOT been built here.
-# The same file layout was verified with a production-only `npm ci --omit=dev` + `next start` + `worker --once` (see docs/TEST_REPORT.md).
+# Built and run with 512 MB of memory (web + worker + backup + restore); only the apt layer below could not be tried there (docs/STATUS.md §4).
 
 FROM node:22-bookworm-slim AS deps
 WORKDIR /app

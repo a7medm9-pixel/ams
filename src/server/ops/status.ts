@@ -20,6 +20,8 @@ export interface SystemStatus {
     intervalHours: number;
     retentionDays: number;
     restoreTestAvailable: boolean;
+    /** a copy of every backup goes to object storage outside the server */
+    offsite: boolean;
     last: BackupStatus | null;
   };
   security: { trustProxy: boolean; production: boolean; cronHook: boolean };
@@ -46,6 +48,8 @@ export async function getSystemStatus(db: Db, now = new Date()): Promise<SystemS
     if (!last) warnings.push('لم تُنفَّذ أي نسخة احتياطية بعد. تأكد أن عامل الخلفية يعمل أو شغّل أمر النسخ يدوياً.');
     else if (!last.ok) warnings.push(`آخر محاولة نسخ احتياطي فشلت: ${last.error ?? 'سبب غير معروف'}`);
     else if (now.getTime() - new Date(last.at).getTime() > bk.intervalHours * 2 * 3_600_000) warnings.push('آخر نسخة احتياطية ناجحة أقدم من ضعف الفترة المضبوطة — تحقق من عمل عامل الخلفية.');
+    if (bk.offsiteError) warnings.push(`حفظ النسخ خارج الخادم غير مكتمل الإعداد: ${bk.offsiteError}`);
+    else if (!bk.offsite && config.isProd) warnings.push('النسخ الاحتياطية محفوظة على الخادم نفسه فقط، فتضيع بضياعه: اضبط تخزيناً سحابياً (S3_* أو BACKUP_S3_*) أو زامن مجلد النسخ إلى مكان خارجي.');
     if (last?.ok && last.verified === null) warnings.push('آخر نسخة لم تُختبر بالاسترجاع: اضبط المتغيّر BACKUP_VERIFY_URL ليُجرى اختبار استرجاع تلقائي.');
   }
   if (q.n > 0 && q.oldest && now.getTime() - new Date(q.oldest).getTime() > 30 * 60_000) warnings.push(`هناك ${q.n} رسالة في طابور الإرسال منذ أكثر من 30 دقيقة — تحقق من عامل الخلفية ومن إعداد مزود واتساب.`);
@@ -60,7 +64,7 @@ export async function getSystemStatus(db: Db, now = new Date()): Promise<SystemS
     taskRulesLastRunAt: t ? new Date(Number(JSON.parse(t.value))).toISOString() : null,
     queue: { waiting: q.n, oldestAt: q.oldest ? new Date(q.oldest).toISOString() : null },
     whatsapp: { mode: provider.configured() ? 'cloud_api' : 'manual_links', providerConfigured: provider.configured() },
-    backup: { configured: !!bk.passphrase, intervalHours: bk.intervalHours, retentionDays: bk.retentionDays, restoreTestAvailable, last },
+    backup: { configured: !!bk.passphrase, intervalHours: bk.intervalHours, retentionDays: bk.retentionDays, restoreTestAvailable, offsite: !!bk.offsite, last },
     security: { trustProxy: config.trustProxy, production: config.isProd, cronHook: !!config.cronSecret },
     storage,
     warnings,

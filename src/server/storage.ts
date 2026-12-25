@@ -82,7 +82,25 @@ export function objectStoreConfigFromEnv(env: Record<string, string | undefined>
   return { endpoint: `${u.protocol}//${u.host}`, bucket, accessKeyId, secretAccessKey, region: env.S3_REGION?.trim() || 'auto' };
 }
 
-export function objectStore(c: ObjectStoreConfig): FileStore & { check(): Promise<void> } {
+export interface StoredObject {
+  key: string;
+  size: number;
+}
+export interface ObjectStore extends FileStore {
+  get(key: string, timeoutMs?: number): Promise<Buffer | null>;
+  /** proves the keys and the bucket work (lists at most one object) */
+  check(): Promise<void>;
+  /** every object whose key starts with `prefix`, in key order */
+  list(prefix: string): Promise<StoredObject[]>;
+}
+
+const xmlText = (s: string) => s.replace(/&(lt|gt|quot|apos|amp);/g, (_, e: string) => ({ lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' })[e]!);
+const xmlTag = (xml: string, tag: string) => {
+  const m = new RegExp(`<${tag}>([^<]*)</${tag}>`).exec(xml);
+  return m ? xmlText(m[1]) : null;
+};
+
+export function objectStore(c: ObjectStoreConfig): ObjectStore {
   const aws = new AwsClient({ accessKeyId: c.accessKeyId, secretAccessKey: c.secretAccessKey, service: 's3', region: c.region ?? 'auto', retries: 3 });
   const doFetch = c.fetch ?? fetch;
   const base = `${c.endpoint.replace(/\/$/, '')}/${encodeURIComponent(c.bucket)}`;
@@ -90,8 +108,8 @@ export function objectStore(c: ObjectStoreConfig): FileStore & { check(): Promis
     checkKey(key);
     return `${base}/${key.split('/').map(encodeURIComponent).join('/')}`;
   };
-  const send = async (u: string, init: RequestInit) => {
-    const req = await aws.sign(u, { ...init, signal: AbortSignal.timeout(30_000) });
+  const send = async (u: string, init: RequestInit, timeoutMs = 30_000) => {
+    const req = await aws.sign(u, { ...init, signal: AbortSignal.timeout(timeoutMs) });
     return doFetch(req);
   };
   const fail = async (what: string, res: Response) => {
@@ -102,12 +120,12 @@ export function objectStore(c: ObjectStoreConfig): FileStore & { check(): Promis
   return {
     mode: 'object',
     async put(key, data, mime) {
-      const res = await send(url(key), { method: 'PUT', body: new Uint8Array(data), headers: { 'content-type': mime, 'content-length': String(data.length), 'x-amz-content-sha256': createHash('sha256').update(data).digest('hex') } });
+      const res = await send(url(key), { method: 'PUT', body: new Uint8Array(data), headers: { 'content-type': mime, 'content-length': String(data.length), 'x-amz-content-sha256': createHash('sha256').update(data).digest('hex') } }, 30_000 + Math.ceil(data.length / 500)); // large files: allow for 500 KB/s
       if (!res.ok) throw await fail('upload', res);
       await res.arrayBuffer().catch(() => undefined);
     },
-    async get(key) {
-      const res = await send(url(key), { method: 'GET' });
+    async get(key, timeoutMs) {
+      const res = await send(url(key), { method: 'GET' }, timeoutMs);
       if (res.status === 404) {
         await res.arrayBuffer().catch(() => undefined);
         return null;
@@ -120,11 +138,26 @@ export function objectStore(c: ObjectStoreConfig): FileStore & { check(): Promis
       if (!res.ok && res.status !== 404) throw await fail('delete', res);
       await res.arrayBuffer().catch(() => undefined);
     },
-    /** proves the keys and the bucket work (lists at most one object) */
     async check() {
       const res = await send(`${base}?list-type=2&max-keys=1`, { method: 'GET' });
       if (!res.ok) throw await fail('check', res);
       await res.arrayBuffer().catch(() => undefined);
+    },
+    async list(prefix) {
+      const out: StoredObject[] = [];
+      let token: string | null = null;
+      do {
+        const q: string = `list-type=2&prefix=${encodeURIComponent(prefix)}${token ? `&continuation-token=${encodeURIComponent(token)}` : ''}`;
+        const res = await send(`${base}?${q}`, { method: 'GET' });
+        if (!res.ok) throw await fail('list', res);
+        const xml = await res.text();
+        for (const m of xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {
+          const key = xmlTag(m[1], 'Key');
+          if (key) out.push({ key, size: Number(xmlTag(m[1], 'Size') ?? 0) });
+        }
+        token = xmlTag(xml, 'IsTruncated') === 'true' ? xmlTag(xml, 'NextContinuationToken') : null;
+      } while (token);
+      return out;
     },
   };
 }

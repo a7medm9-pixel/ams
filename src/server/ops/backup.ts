@@ -510,6 +510,8 @@ export interface BackupStatus {
   file?: string;
   bytes?: number;
   verified?: boolean | null;
+  /** true: a copy was stored outside the server and read back; null: no outside storage is configured */
+  offsite?: boolean | null;
   error?: string;
 }
 

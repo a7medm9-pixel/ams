@@ -1,6 +1,8 @@
 import type { Db } from '../db';
 import { config } from '../env';
+import type { ObjectStoreConfig } from '../storage';
 import { createBackup, pruneBackups, readBackupStatus, recordBackupStatus, verifyBackup, type BackupStatus } from './backup';
+import { offsiteConfigFromEnv, pruneOffsite, uploadOffsite } from './backup-offsite';
 
 export interface BackupJobConfig {
   /** BACKUP_ENCRYPTION_KEY — without it no backup is made (and the status says so honestly) */
@@ -12,6 +14,10 @@ export interface BackupJobConfig {
   scratchUrl?: string;
   storageDir: string;
   databaseUrl?: string;
+  /** object storage that receives a copy of every backup; null = the backups stay on this server only */
+  offsite?: ObjectStoreConfig | null;
+  /** the outside storage is set up incompletely: backups are reported as failed until it is corrected */
+  offsiteError?: string;
 }
 
 const num = (v: string | undefined, d: number, min: number) => {
@@ -20,6 +26,13 @@ const num = (v: string | undefined, d: number, min: number) => {
 };
 
 export function backupConfigFromEnv(env: Record<string, string | undefined> = process.env): BackupJobConfig {
+  let offsite: ObjectStoreConfig | null = null;
+  let offsiteError: string | undefined;
+  try {
+    offsite = offsiteConfigFromEnv(env);
+  } catch (e) {
+    offsiteError = (e as Error).message;
+  }
   return {
     passphrase: env.BACKUP_ENCRYPTION_KEY || undefined,
     dir: env.BACKUP_DIR || '.data/backups',
@@ -28,7 +41,26 @@ export function backupConfigFromEnv(env: Record<string, string | undefined> = pr
     scratchUrl: env.BACKUP_VERIFY_URL || undefined,
     storageDir: config.storageDir,
     databaseUrl: config.databaseUrl || undefined,
+    offsite,
+    offsiteError,
   };
+}
+
+/**
+ * Sends a finished backup outside the server and removes old ones there. When outside storage is configured, a backup that could not be
+ * stored there is a FAILED backup (the reason is recorded and it is retried): the copy on the server may not survive the server.
+ */
+export async function storeOffsite(cfg: BackupJobConfig, file: string, now = new Date()): Promise<{ offsite: boolean | null; error?: string; removed: string[] }> {
+  if (cfg.offsiteError) return { offsite: false, error: `لم تُحفظ النسخة خارج الخادم: ${cfg.offsiteError}`, removed: [] };
+  if (!cfg.offsite) return { offsite: null, removed: [] };
+  try {
+    await uploadOffsite(cfg.offsite, file);
+  } catch (e) {
+    return { offsite: false, error: `لم تُحفظ النسخة خارج الخادم: ${(e as Error).message}`, removed: [] };
+  }
+  // the new copy is safe; a failed clean-up of old ones is tried again after the next backup
+  const removed = await pruneOffsite(cfg.offsite, cfg.retentionDays, now).catch(() => []);
+  return { offsite: true, removed };
 }
 
 const RETRY_AFTER_FAILURE_MS = 30 * 60_000;
@@ -60,7 +92,7 @@ async function releaseLease(db: Db) {
 export type BackupJobResult = { ran: false; reason: 'not_configured' | 'not_due' | 'busy' } | { ran: true; status: BackupStatus };
 
 /**
- * One scheduled backup cycle: backup → restore test → retention. The outcome (success or the real error) is recorded in
+ * One scheduled backup cycle: backup → restore test → copy outside the server → retention. The outcome (success or the real error) is recorded in
  * `_backup.last`, which administrators see in the system status; nothing is reported as successful unless it really was.
  */
 export async function runScheduledBackup(db: Db, cfg: BackupJobConfig, now = new Date(), force = false): Promise<BackupJobResult> {
@@ -84,6 +116,14 @@ export async function runScheduledBackup(db: Db, cfg: BackupJobConfig, now = new
         status.verified = false;
         status.ok = false;
         status.error = `تعذّر اختبار الاسترجاع: ${(e as Error).message}`;
+      }
+    }
+    if (status.ok) {
+      const o = await storeOffsite(cfg, b.file, now);
+      status.offsite = o.offsite;
+      if (o.error) {
+        status.ok = false;
+        status.error = o.error;
       }
     }
     if (status.ok) await pruneBackups(cfg.dir, cfg.retentionDays, now);
