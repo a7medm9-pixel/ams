@@ -835,18 +835,20 @@ function PaymentDialog({ open, onClose, orderId, cur, remaining, after }: { open
     <FormModal
       open={open}
       title="تسجيل دفعة"
-      description="تُقفل عملة الدفعة وسعر صرفها وقت التسجيل، وتنتظر اعتماد المحاسب قبل أن تُحتسب."
+      description={`تُقفل عملة الدفعة وسعر صرفها وقت التسجيل${s.can('payments.approve') ? '.' : '، وتنتظر اعتماد المحاسب قبل أن تُحتسب.'}`}
       onClose={onClose}
       initial={{ kind: 'deposit', amount: '', currency: cur, method: s.list('finance.payment_methods', ['cash'])[0] ?? 'cash', reference: '', note: '', receipt: null as UploadedFile | null }}
       fields={fields}
       onSubmit={async (v) => {
+        let approved = false; // whoever may approve payments has theirs approved on the spot
         try {
-          await api.post('/payments', { orderId, kind: v.kind, amount: normalizeNumberInput(String(v.amount)), currency: v.currency, method: v.method, reference: v.reference || undefined, note: v.note || undefined, receiptAttachmentId: v.receipt?.id }, { idem: key });
+          const r = await api.post<{ status: string }>('/payments', { orderId, kind: v.kind, amount: normalizeNumberInput(String(v.amount)), currency: v.currency, method: v.method, reference: v.reference || undefined, note: v.note || undefined, receiptAttachmentId: v.receipt?.id }, { idem: key });
+          approved = r.status === 'approved';
         } catch (e) {
           throw e; // the same key is reused on retry so a double click can never record the payment twice
         }
         setKey(newKey('pay'));
-        toast.ok('سُجّلت الدفعة وبانتظار الاعتماد');
+        toast.ok(approved ? 'سُجّلت الدفعة واعتُمدت' : 'سُجّلت الدفعة وبانتظار الاعتماد');
         after();
       }}
     >
