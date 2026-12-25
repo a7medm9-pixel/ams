@@ -39,7 +39,7 @@ export async function purgeRateLimits(q: Queryable, olderThanSec = 86400) {
  * `header`: the header the host itself sets with the visitor's address. Hosts that ADD to X-Forwarded-For instead of replacing it
  * (Render) leave the visitor's own, forgeable value in first place, so there this header is read instead.
  */
-export function clientIp(headers: Headers, trustProxy: boolean, header = ''): string {
+export function clientIp(headers: Headers, trustProxy: boolean, header: string): string {
   if (trustProxy) {
     const own = header && headers.get(header);
     if (own) return own.trim();

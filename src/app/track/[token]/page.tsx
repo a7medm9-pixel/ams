@@ -26,7 +26,7 @@ const safeDecode = (s: string) => {
 export default async function TrackResultPage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
   const cfg = await getPublicConfig();
-  const ip = clientIp(await headers(), config.trustProxy);
+  const ip = clientIp(await headers(), config.trustProxy, config.clientIpHeader);
   let order: PublicOrder;
   try {
     order = await trackByToken(await getDb(), safeDecode(token).slice(0, 120), { ip });

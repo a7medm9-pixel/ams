@@ -10,7 +10,7 @@ describe('the visitor address behind a proxy', () => {
     expect(clientIp(h({ 'x-forwarded-for': '6.6.6.6, 2.2.2.2', 'cf-connecting-ip': '2.2.2.2' }), true, 'cf-connecting-ip')).toBe('2.2.2.2');
   });
   it('without such a header: the first address, which our own proxy replaces', () => {
-    expect(clientIp(h({ 'x-forwarded-for': '2.2.2.2, 10.0.0.1' }), true)).toBe('2.2.2.2');
-    expect(clientIp(h({ 'x-forwarded-for': '2.2.2.2', 'cf-connecting-ip': '6.6.6.6' }), true)).toBe('2.2.2.2');
+    expect(clientIp(h({ 'x-forwarded-for': '2.2.2.2, 10.0.0.1' }), true, '')).toBe('2.2.2.2');
+    expect(clientIp(h({ 'x-forwarded-for': '2.2.2.2', 'cf-connecting-ip': '6.6.6.6' }), true, '')).toBe('2.2.2.2');
   });
 });

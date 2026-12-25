@@ -23,7 +23,7 @@ const safeDecode = (s: string) => {
 export default async function FeedbackPage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
   const cfg = await getPublicConfig();
-  const ip = clientIp(await headers(), config.trustProxy);
+  const ip = clientIp(await headers(), config.trustProxy, config.clientIpHeader);
   let form: Awaited<ReturnType<typeof getFeedbackForm>> | null = null;
   let problem: string | null = null;
   try {
