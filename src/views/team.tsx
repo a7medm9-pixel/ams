@@ -8,7 +8,7 @@ import { useApi, useUrlParams } from '@/ui/hooks';
 import { Icon } from '@/ui/icons';
 import { ActionButton, Alert, Badge, Card, CopyButton, Empty, ErrorState, KV, Loading, MenuButton, PageHead, Tabs } from '@/ui/kit';
 import { LocalTable, type LCol } from '@/ui/local-table';
-import { ROLE_LABEL } from '@/ui/labels';
+import { LOGIN_REASON, ROLE_LABEL } from '@/ui/labels';
 import { Modal, useConfirm } from '@/ui/modal';
 import { useWarehouseOptions } from '@/ui/refs';
 import { useSession } from '@/ui/session';
@@ -648,7 +648,7 @@ function SecurityPane({ d, onSaved }: { d: UserDetail; onSaved: () => void }) {
     const ok = await confirm({ title: 'تعيين كلمة مرور مؤقتة', message: `ستُستبدل كلمة مرور «${d.full_name}» وتُنهى جلساته الحالية، ويُطلب منه تغييرها عند أول دخول.`, confirmLabel: 'تعيين كلمة مرور جديدة' });
     if (!ok) return;
     const r = await api.post<{ temporaryPassword: string | null }>(`/users/${d.id}/password`, {});
-    if (r.temporaryPassword) setSecret({ title: 'كلمة المرور المؤقتة الجديدة', label: 'كلمة المرور المؤقتة', value: r.temporaryPassword, note: 'يُطلب من الموظف تغييرها عند أول تسجيل دخول.' });
+    if (r.temporaryPassword) setSecret({ title: 'كلمة المرور المؤقتة الجديدة', label: 'كلمة المرور المؤقتة', value: r.temporaryPassword, note: 'يُطلب من الموظف تغييرها عند أول تسجيل دخول. كلمة المرور السابقة لم تعد تعمل، وكل ضغطة جديدة على الزر تُبطل هذه أيضاً.' });
     onSaved();
   };
   const resetLink = async () => {
@@ -710,7 +710,7 @@ function LoginsPane({ d }: { d: UserDetail }) {
   const cols: LCol<UserDetail['loginEvents'][number]>[] = [
     { key: 'at', header: 'الوقت', primary: true, cell: (e) => fmtDateTime(e.at), nowrap: true },
     { key: 'ok', header: 'النتيجة', cell: (e) => (e.success ? <Badge tone="green">نجح</Badge> : <Badge tone="red">فشل</Badge>), nowrap: true },
-    { key: 'reason', header: 'التفصيل', cell: (e) => e.reason ?? <span className="faint">—</span> },
+    { key: 'reason', header: 'التفصيل', cell: (e) => (e.reason ? LOGIN_REASON[e.reason] ?? e.reason : <span className="faint">—</span>) },
     { key: 'ip', header: 'العنوان', cell: (e) => (e.ip ? <span className="ltr">{e.ip}</span> : <span className="faint">—</span>), nowrap: true },
   ];
   return (

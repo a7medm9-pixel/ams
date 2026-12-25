@@ -4,7 +4,7 @@ import { crockford32, deriveTrackingToken, formatTrackingToken, normalizeCode, t
 import { normalizePhone, requirePhone, waDigits } from '@/server/phone';
 import { authenticate, login, logout, beginTotpEnrollment, confirmTotpEnrollment, verifySessionMfa, consumePasswordReset, createPasswordResetLink, changeOwnPassword } from '@/server/auth/service';
 import { makeCtx } from '@/server/ctx';
-import { createUser, setUserActive, setUserRoles, saveRole } from '@/server/team/service';
+import { adminSetPassword, createUser, generatePassword, setUserActive, setUserRoles, saveRole } from '@/server/team/service';
 import { detectType, saveAttachment, getAttachmentMeta, signAttachmentUrl, verifyAttachmentSignature } from '@/server/files';
 import { ctxOf, makeUser, PASSWORD, testDb } from './helpers';
 import type { Db } from '@/server/db';
@@ -65,6 +65,18 @@ describe('crypto & identifiers', () => {
     expect(await verifyPassword('wrong', h1)).toBe(false);
     expect(await verifyPassword('x', null)).toBe(false);
     expect(await verifyPassword('x', 'garbage')).toBe(false);
+  });
+  it('a password pasted from a chat or typed on an Arabic keyboard is still the same password', async () => {
+    const h = await hashPassword('kmrt4827hwpa');
+    for (const typed of ['kmrt4827hwpa ', '\u200Ekmrt4827hwpa\u200F', ' kmrt4827hwpa\n', '\u2066kmrt4827hwpa\u2069', 'kmrt٤٨٢٧hwpa', 'kmrt۴۸۲۷hwpa']) expect(await verifyPassword(typed, h), JSON.stringify(typed)).toBe(true);
+    for (const wrong of ['Kmrt4827hwpa', 'kmrt4827 hwpa', 'kmrt4827hwp', '', ' ']) expect(await verifyPassword(wrong, h), JSON.stringify(wrong)).toBe(false);
+    expect(await verifyPassword('hala 2026!', await hashPassword(' hala ٢٠٢٦! '))).toBe(true);
+  });
+  it('temporary passwords have no look-alike letters or signs, and always letters with digits', () => {
+    const many = Array.from({ length: 3000 }, () => generatePassword());
+    for (const p of many) expect(p).toMatch(/^(?=.*[a-z])(?=.*\d)[a-hjkmnp-z2-9]{12}$/);
+    expect(new Set(many).size).toBe(3000);
+    expect(generatePassword(20)).toHaveLength(20);
   });
   it('AES-GCM secrets round-trip, are purpose-bound and tamper-evident', () => {
     const blob = encryptSecret('my-totp-secret', 'totp');
@@ -204,6 +216,14 @@ describe('sessions, lockout, 2FA, resets', () => {
     const stored = (await db.query("SELECT password_hash, must_change_password FROM users WHERE username='newbie'")).rows[0];
     expect(stored.password_hash).not.toContain(u1.temporaryPassword!);
     expect(stored.must_change_password).toBe(true);
+    // a new temporary password works at once, also as a chat pastes it; the one before it no longer does
+    const again = await adminSetPassword(admin, u1.id);
+    await expect(login(makeCtx(db, null), { username: 'newbie', password: u1.temporaryPassword! })).rejects.toMatchObject({ code: 'INVALID_CREDENTIALS' });
+    expect((await login(makeCtx(db, null), { username: 'Newbie ', password: `${again.temporaryPassword} ` })).mustChangePassword).toBe(true);
+    // a longer minimum length in the settings is met too
+    await setSetting(admin, 'security.password_min_length', 16);
+    expect((await adminSetPassword(admin, u1.id)).temporaryPassword).toHaveLength(16);
+    await setSetting(admin, 'security.password_min_length', 10);
     // a team manager without accountant permissions cannot hand out the accountant role
     const mgrId = await makeUser(db, 'mgr', ['sales'], { permissions: ['team.manage', 'roles.manage'] });
     const mgr = await ctxOf(db, mgrId);

@@ -50,7 +50,20 @@ const scrypt = (pw: string, salt: Buffer, len: number, opts: ScryptOptions) =>
     scryptCb(pw, salt, len, opts, (err, key) => (err ? reject(err) : resolve(key))),
   );
 
-export async function hashPassword(password: string): Promise<string> {
+/**
+ * What people mean when a password is pasted from a chat or typed on an Arabic keyboard: without the spaces around it and the
+ * invisible direction marks that come along with a copy, and with Latin digits.
+ */
+export function tidyPassword(password: string): string {
+  return password
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g, '')
+    .trim()
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0));
+}
+
+export async function hashPassword(raw: string): Promise<string> {
+  const password = tidyPassword(raw);
   const N = config.isTest ? 2 ** 12 : 2 ** 15;
   const r = 8;
   const p = 1;
@@ -59,7 +72,14 @@ export async function hashPassword(password: string): Promise<string> {
   return `scrypt$${N}$${r}$${p}$${salt.toString('base64')}$${key.toString('base64')}`;
 }
 
+/** As typed first (passwords stored before tidying), then tidied. */
 export async function verifyPassword(password: string, stored: string | null | undefined): Promise<boolean> {
+  if (await matches(password, stored)) return true;
+  const tidy = tidyPassword(password);
+  return tidy !== password && matches(tidy, stored);
+}
+
+async function matches(password: string, stored: string | null | undefined): Promise<boolean> {
   if (!stored) return false;
   const [scheme, nS, rS, pS, saltB64, keyB64] = stored.split('$');
   if (scheme !== 'scrypt') return false;

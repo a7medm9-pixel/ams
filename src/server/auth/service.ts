@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { config } from '../env';
-import { decryptSecret, encryptSecret, hashPassword, randomToken, sha256Hex, verifyPassword } from '../crypto';
+import { decryptSecret, encryptSecret, hashPassword, randomToken, sha256Hex, tidyPassword, verifyPassword } from '../crypto';
 import { audit, inTx, makeCtx, requireActor, assertCan, type Actor, type Ctx } from '../ctx';
 import type { Db, Queryable } from '../db';
 import { AppError, badRequest, forbidden, notFound, unauthorized } from '../errors';
@@ -21,8 +21,9 @@ let dummyHash: string | null = null;
 
 const COMMON = new Set(['password', '1234567890', 'qwertyuiop', 'password1', 'asgroup123', '0123456789', 'iloveyou12']);
 
-export async function checkPasswordPolicy(q: Queryable, password: string, username?: string) {
+export async function checkPasswordPolicy(q: Queryable, raw: string, username?: string) {
   const s = await loadSettings(q);
+  const password = tidyPassword(raw);
   const min = s.get<number>('security.password_min_length');
   if (password.length < min) throw badRequest('WEAK_PASSWORD', `كلمة المرور يجب ألا تقل عن ${min} أحرف`);
   if (COMMON.has(password.toLowerCase()) || (username && password.toLowerCase().includes(username.toLowerCase()))) {
@@ -200,7 +201,7 @@ export async function changeOwnPassword(ctx: Ctx, currentToken: string, input: {
   const a = requireActor(ctx);
   const u = (await ctx.db.query<{ password_hash: string | null }>('SELECT password_hash FROM users WHERE id = $1', [a.id])).rows[0];
   if (!(await verifyPassword(input.current, u?.password_hash))) throw new AppError('INVALID_CREDENTIALS', 'كلمة المرور الحالية غير صحيحة', 401);
-  if (input.next === input.current) throw new AppError('SAME_PASSWORD', 'اختر كلمة مرور مختلفة عن الحالية', 400);
+  if (tidyPassword(input.next) === tidyPassword(input.current)) throw new AppError('SAME_PASSWORD', 'اختر كلمة مرور مختلفة عن الحالية', 400);
   await checkPasswordPolicy(ctx.db, input.next, a.username);
   const hash = await hashPassword(input.next);
   await ctx.db.tx(async (tx) => {

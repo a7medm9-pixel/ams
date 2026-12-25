@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { api, errMessage } from '@/ui/api';
+import { api, ApiError, errMessage } from '@/ui/api';
 import { Field, TextInput } from '@/ui/forms';
 import { Icon } from '@/ui/icons';
 import { CopyButton, Spinner } from '@/ui/kit';
@@ -56,10 +56,12 @@ function Credentials({ onDone, tagline }: { onDone: (next: string, password: str
   const [p, setP] = useState('');
   const [show, setShow] = useState(false);
   const [err, setErr] = useState('');
+  const [wrong, setWrong] = useState(false);
   const [busy, setBusy] = useState(false);
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setErr('');
+    setWrong(false);
     if (!u.trim() || !p) return setErr('أدخل اسم المستخدم وكلمة المرور');
     setBusy(true);
     try {
@@ -67,6 +69,7 @@ function Credentials({ onDone, tagline }: { onDone: (next: string, password: str
       onDone(r.next, p);
     } catch (x) {
       setErr(errMessage(x));
+      setWrong(x instanceof ApiError && x.code === 'INVALID_CREDENTIALS');
       setBusy(false);
     }
   }
@@ -76,13 +79,18 @@ function Credentials({ onDone, tagline }: { onDone: (next: string, password: str
         <h1>تسجيل الدخول</h1>
         <p className="muted" style={{ margin: 0 }}>{tagline || 'أدخل بيانات حسابك للمتابعة'}</p>
       </div>
-      {err && <div className="form-error" role="alert">{err}</div>}
+      {err && (
+        <div className="form-error" role="alert">
+          {err}
+          {wrong && <div className="small">اضغط زر العين لترى ما كُتب: قد يكون الهاتف ملأ كلمة مرور قديمة. امسحها واكتب الجديدة.</div>}
+        </div>
+      )}
       <Field label="اسم المستخدم" htmlFor="u" required>
         <TextInput id="u" ltr autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={u} onChange={setU} autoFocus />
       </Field>
       <Field label="كلمة المرور" htmlFor="p" required>
         <div className="input-group">
-          <TextInput id="p" ltr type={show ? 'text' : 'password'} autoComplete="current-password" value={p} onChange={setP} />
+          <TextInput id="p" ltr type={show ? 'text' : 'password'} autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="current-password" value={p} onChange={setP} />
           <button type="button" className="btn btn-icon" onClick={() => setShow((s) => !s)} aria-label={show ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'} aria-pressed={show}>
             <Icon name="eye" />
           </button>

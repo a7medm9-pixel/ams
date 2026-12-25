@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomInt } from 'node:crypto';
 import { hashPassword } from '../crypto';
 import { assertCan, audit, can, inTx, makeCtx, reader, type Ctx } from '../ctx';
 import type { Db, Queryable } from '../db';
@@ -6,10 +6,20 @@ import { badRequest, conflict, forbidden, notFound } from '../errors';
 import { checkPasswordPolicy, revokeUserSessions } from '../auth/service';
 import { ALL_PERMISSION_KEYS } from '../rbac/catalog';
 import { requirePhone } from '../phone';
+import { loadSettings } from '../settings';
 
 const USERNAME_RE = /^[a-z0-9][a-z0-9._-]{2,31}$/;
 
-export const generatePassword = () => randomBytes(9).toString('base64url') + 'k7';
+/** Easy to read out, type on a phone and copy: small letters and digits only, none that look alike (i l o 0 1). About 59 bits at 12. */
+const EASY = 'abcdefghjkmnpqrstuvwxyz23456789';
+export function generatePassword(length = 12): string {
+  for (;;) {
+    const p = Array.from({ length }, () => EASY[randomInt(EASY.length)]).join('');
+    if (/[a-z]/.test(p) && /\d/.test(p)) return p;
+  }
+}
+/** A temporary password that also meets a longer minimum length, when the settings ask for one. */
+const temporaryPassword = async (q: Queryable) => generatePassword(Math.max(12, (await loadSettings(q)).get<number>('security.password_min_length')));
 
 export async function createInitialAdmin(db: Db, input: { username: string; fullName: string; password: string }) {
   const username = input.username.trim().toLowerCase();
@@ -110,7 +120,7 @@ export async function createUser(
   const username = input.username.trim().toLowerCase();
   if (!USERNAME_RE.test(username)) throw badRequest('INVALID_USERNAME', 'اسم المستخدم: 3–32 حرفاً إنجليزياً صغيراً أو أرقاماً أو (. _ -)');
   await assertGrantable(ctx, await rolePerms(reader(ctx), input.roleKeys));
-  const password = input.password ?? generatePassword();
+  const password = input.password ?? (await temporaryPassword(reader(ctx)));
   await checkPasswordPolicy(reader(ctx), password, username);
   const phone = input.phone ? requirePhone(input.phone) : null;
   const hash = await hashPassword(password);
@@ -209,7 +219,7 @@ export async function adminSetPassword(ctx: Ctx, id: string, password?: string) 
   assertCan(ctx, 'team.manage');
   const user = (await reader(ctx).query<{ username: string }>('SELECT username FROM users WHERE id = $1', [id])).rows[0];
   if (!user) throw notFound('المستخدم');
-  const pw = password ?? generatePassword();
+  const pw = password ?? (await temporaryPassword(reader(ctx)));
   await checkPasswordPolicy(reader(ctx), pw, user.username);
   const hash = await hashPassword(pw);
   await inTx(ctx, async (tx, c) => {

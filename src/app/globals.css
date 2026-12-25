@@ -409,7 +409,7 @@ a.kpi:hover::after { opacity: 1; }
 .wa-btn { background: #1f9d55; border-color: #1f9d55; color: #fff; }
 .wa-btn:hover { background: #17824a; border-color: #17824a; }
 .auth-card { width: min(100%, 440px); background: var(--surface); border-radius: 18px; box-shadow: var(--shadow-3); padding: 1.6rem 1.5rem; color: var(--text); text-align: start; }
-.auth-card h1 { font-size: 1.35rem; margin-bottom: .25rem; }
+.auth-card h1, .portal-card .auth-card h1 { font-size: 1.35rem; margin-bottom: .25rem; color: var(--navy); }
 .otp-input { letter-spacing: .5em; text-align: center; font-size: 1.4rem; font-weight: 700; direction: ltr; }
 .stars { display: inline-flex; gap: .2rem; direction: ltr; }
 .stars button { border: 0; background: none; font-size: 2.2rem; line-height: 1; color: #cfd6e0; padding: .1rem; }
