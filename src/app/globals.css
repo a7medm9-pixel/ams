@@ -232,6 +232,10 @@ td.num, th.num, td.ltr, th.ltr, td.ref, td.phone { display: table-cell; directio
 .kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .alert { padding: .75rem 1rem; border-radius: 10px; border: 1px solid; font-size: .92rem; display: flex; gap: .6rem; align-items: flex-start; }
 .alert svg { flex: none; width: 20px; height: 20px; margin-top: 2px; }
+.install-note { display: flex; gap: .8rem; align-items: flex-start; padding: .9rem 1rem; margin-bottom: 1rem; border-radius: 12px; background: var(--gold-soft); border: 1px solid var(--gold); color: var(--navy); }
+.install-note img { flex: none; border-radius: 12px; }
+.install-steps { margin: 0; padding-inline-start: 1.4rem; display: grid; gap: .8rem; line-height: 1.8; }
+.install-steps li::marker { font-weight: 700; color: var(--navy); }
 .alert-info { background: var(--blue-soft); border-color: #bcd3ee; color: var(--blue-ink); }
 .alert-warn { background: var(--amber-soft); border-color: #efd69b; color: var(--amber-ink); }
 .alert-danger { background: var(--red-soft); border-color: #f0c3be; color: var(--red-ink); }
@@ -435,7 +439,7 @@ pre.json { background: #0f1b2b; color: #d7e3f4; padding: .8rem; border-radius: 1
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; } }
 @media print {
-  .sidebar, .topbar, .bottom-nav, .btn, .toasts, .table-toolbar, .menu-btn { display: none !important; }
+  .sidebar, .topbar, .bottom-nav, .btn, .toasts, .table-toolbar, .menu-btn, .install-note { display: none !important; }
   .app { display: block; } body { background: #fff; } .card { box-shadow: none; border-color: #ccc; } .content { padding: 0; max-width: none; }
 }
 .spin-icon { animation: spin .8s linear infinite; }

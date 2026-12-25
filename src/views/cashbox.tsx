@@ -1,13 +1,14 @@
 'use client';
 import Link from 'next/link';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { api, newKey } from '@/ui/api';
 import { AttachmentField, type UploadedFile } from '@/ui/attachments';
-import { FormModal, Field, NumberInput, Textarea, useMutation } from '@/ui/forms';
+import { Checkbox, FormModal, Field, NumberInput, Textarea, useMutation } from '@/ui/forms';
 import { fmtDateTime, fmtMoney, fmtNum, normalizeNumberInput, timeAgo } from '@/ui/format';
 import { useApi, useDisclosure, useUrlParams } from '@/ui/hooks';
 import { Icon } from '@/ui/icons';
 import { Alert, Badge, Card, Empty, ErrorState, KpiCard, Loading, Money, PageHead, Ref } from '@/ui/kit';
+import { CURRENCY } from '@/ui/labels';
 import { Modal, useConfirm } from '@/ui/modal';
 import { useSession } from '@/ui/session';
 import { CashSendsBanner, CashSendsHistory, SendCashDialog } from './cash-sends';
@@ -16,19 +17,27 @@ interface Balance { currency: string; balance: string }
 interface ClosingLine { currency: string; expected: string; counted: string; difference: string }
 interface BoxRow {
   id: string; name: string; holderId: string | null; holderName: string | null; isActive: boolean; notes: string | null; openedAt: string;
-  balances: Balance[]; lastClosing: { id: string; ref: string; closedAt: string; lines: ClosingLine[] } | null; unconfirmedCollections: number;
+  currencies: string[]; openingDone: string[]; balances: Balance[]; lastClosing: { id: string; ref: string; closedAt: string; lines: ClosingLine[] } | null; unconfirmedCollections: number;
 }
 interface LedgerRow {
   id: string; source: 'payment' | 'expense' | 'movement' | 'closing'; type: string; label: string; at: string; currency: string | null; amount: string | null;
   status: string; details: string | null; orderId: string | null; orderRef: string | null; by: string | null; lines?: ClosingLine[];
 }
-interface Detail { box: BoxRow; balances: Balance[]; ledger: LedgerRow[] }
+interface Detail { box: Omit<BoxRow, 'openingDone' | 'balances' | 'lastClosing' | 'unconfirmedCollections'>; balances: Balance[]; ledger: LedgerRow[] }
 interface Preview {
   expected: Balance[]; since: string | null;
   unconfirmedSends: { currency: string; amount: string }[];
   activity: Record<'collections' | 'expenses' | 'toOwner' | 'deposits' | 'transfersIn' | 'transfersOut', { currency: string; amount: string }[]>;
 }
 interface ClosingRow { id: string; ref: string; closed_at: string; lines: ClosingLine[]; note: string | null; closed_by_name: string | null }
+
+/** «دولار أمريكي (USD)» */
+const curLabel = (cur: string) => (CURRENCY[cur] ? `${CURRENCY[cur]} (${cur})` : cur);
+/** The box's own currencies first, then the others in use. */
+const boxFirst = (box: Pick<BoxRow, 'currencies'>, enabled: string[]) => [...box.currencies.filter((c) => enabled.includes(c)), ...enabled.filter((c) => !box.currencies.includes(c))];
+
+/** A closing covers every currency the box keeps; the ones that were empty and stayed empty are not worth a line. */
+const usedLines = (lines: ClosingLine[]) => lines.filter((l) => Number(l.expected) !== 0 || Number(l.counted) !== 0);
 
 const MOVES = [
   { value: 'capital_transfer', label: 'تسليم للإدارة لشراء بضاعة (تدوير رأس المال)' },
@@ -100,6 +109,7 @@ function BoxPanel({ box, manager, onChanged, onEdit }: { box: BoxRow; manager: b
   const detail = useApi<Detail>(`/cashboxes/${box.id}`);
   const closings = useApi<ClosingRow[]>(`/cashboxes/${box.id}/closings`);
   const [dlg, setDlg] = useState<'close' | 'move' | 'expense' | 'send' | null>(null);
+  const [opening, setOpening] = useState<string | null>(null);
   const isHolder = s.user.id === box.holderId;
   const canWrite = box.isActive && (manager || isHolder);
   const refresh = () => {
@@ -130,8 +140,19 @@ function BoxPanel({ box, manager, onChanged, onEdit }: { box: BoxRow; manager: b
       >
         <div className="stack">
           <div className="grid grid-4">
-            {(balances.length ? balances : [{ currency: 'USD', balance: '0' }]).map((b) => (
-              <KpiCard key={b.currency} icon="dollar" label={`الرصيد (${b.currency})`} value={<Money v={b.balance} cur={b.currency} strong />} basis="ما يجب أن يكون في الصندوق الآن" />
+            {balances.map((b) => (
+              <KpiCard
+                key={b.currency}
+                icon="dollar"
+                label={curLabel(b.currency)}
+                value={<Money v={b.balance} cur={b.currency} strong />}
+                basis="ما يجب أن يكون في الصندوق الآن"
+                action={
+                  manager && box.isActive && !box.openingDone.includes(b.currency) ? (
+                    <button type="button" className="btn btn-sm" onClick={() => setOpening(b.currency)}><Icon name="plus" size={16} /> رصيد البداية</button>
+                  ) : undefined
+                }
+              />
             ))}
             <KpiCard
               icon="history"
@@ -187,7 +208,7 @@ function BoxPanel({ box, manager, onChanged, onEdit }: { box: BoxRow; manager: b
                         {r.orderRef && <Link href={`/app/orders/${r.orderId}`}><Ref>{r.orderRef}</Ref></Link>} {r.details}
                         {r.source === 'closing' && r.lines && (
                           <div className="faint" style={{ fontSize: '.8rem' }}>
-                            {r.lines.map((l) => (
+                            {usedLines(r.lines).map((l) => (
                               <div key={l.currency}>
                                 {l.currency}: المتوقع {fmtNum(l.expected, 2)} · المعدود {fmtNum(l.counted, 2)}
                                 {Number(l.difference) !== 0 && <strong> · الفرق {fmtNum(l.difference, 2)}</strong>}
@@ -229,7 +250,7 @@ function BoxPanel({ box, manager, onChanged, onEdit }: { box: BoxRow; manager: b
                     <td data-label="المرجع" className="primary"><Ref>{k.ref}</Ref></td>
                     <td data-label="الوقت" className="nowrap"><span className="num">{fmtDateTime(k.closed_at)}</span></td>
                     <td data-label="المتوقع / المعدود">
-                      {k.lines.length === 0 ? <span className="faint">صندوق فارغ</span> : k.lines.map((l) => (
+                      {usedLines(k.lines).length === 0 ? <span className="faint">صندوق فارغ</span> : usedLines(k.lines).map((l) => (
                         <div key={l.currency}>
                           <span className="num">{fmtNum(l.expected, 2)} / {fmtNum(l.counted, 2)} {l.currency}</span>{' '}
                           {Number(l.difference) === 0 ? <Badge tone="green">مطابق</Badge> : <Badge tone={Number(l.difference) < 0 ? 'red' : 'amber'}>{Number(l.difference) < 0 ? 'نقص' : 'زيادة'} {fmtNum(Math.abs(Number(l.difference)), 2)}</Badge>}
@@ -246,6 +267,7 @@ function BoxPanel({ box, manager, onChanged, onEdit }: { box: BoxRow; manager: b
         )}
       </Card>
 
+      {opening && <OpeningDialog box={box} currency={opening} onClose={() => setOpening(null)} onDone={refresh} />}
       {dlg === 'close' && <CloseDialog box={box} onClose={() => setDlg(null)} onDone={refresh} />}
       {dlg === 'send' && <SendCashDialog box={box} onClose={() => setDlg(null)} onDone={refresh} />}
       {dlg === 'move' && <MoveDialog box={box} canDeposit={isHolder || !box.holderId} balances={balances} onClose={() => setDlg(null)} onDone={refresh} />}
@@ -256,31 +278,27 @@ function BoxPanel({ box, manager, onChanged, onEdit }: { box: BoxRow; manager: b
 
 // ───────────── daily closing: count the cash, compare, confirm ─────────────
 function CloseDialog({ box, onClose, onDone }: { box: BoxRow; onClose: () => void; onDone: () => void }) {
-  const s = useSession();
   const m = useMutation();
   const pv = useApi<Preview>(`/cashboxes/${box.id}/closing-preview`);
   const [counted, setCounted] = useState<Record<string, string>>({});
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [idem] = useState(() => newKey('cls'));
-  const currencies = useMemo(() => {
-    const e = (pv.data?.expected ?? []).filter((x) => Number(x.balance) !== 0).map((x) => x.currency);
-    return e.length ? e : [s.list('finance.currencies', ['USD'])[0] ?? 'USD'];
-  }, [pv.data, s]);
-  const lines = currencies.map((cur) => {
-    const exp = Number(pv.data?.expected.find((x) => x.currency === cur)?.balance ?? 0);
+  // one count per currency the box keeps; a currency that should be empty may be left blank
+  const lines = (pv.data?.expected ?? []).map(({ currency: cur, balance }) => {
+    const exp = Number(balance);
     const raw = counted[cur] ?? '';
-    const val = raw.trim() === '' ? null : Number(normalizeNumberInput(raw));
+    const val = raw.trim() === '' ? (exp === 0 ? 0 : null) : Number(normalizeNumberInput(raw));
     return { cur, exp, val, diff: val == null || Number.isNaN(val) ? null : Math.round((val - exp) * 100) / 100 };
   });
-  const missing = lines.some((l) => l.val == null || Number.isNaN(l.val) || l.val < 0);
+  const missing = !pv.data || lines.some((l) => l.val == null || Number.isNaN(l.val) || l.val < 0);
   const hasDiff = lines.some((l) => l.diff != null && l.diff !== 0);
   const ok = !missing && (!hasDiff || note.trim().length >= 3);
 
   const submit = async () => {
     setBusy(true);
     await m.run(
-      () => api.post<{ ref: string }>(`/cashboxes/${box.id}/close`, { counted: lines.map((l) => ({ currency: l.cur, amount: normalizeNumberInput(counted[l.cur]) })), note: note.trim() || null }, { idem }),
+      () => api.post<{ ref: string }>(`/cashboxes/${box.id}/close`, { counted: lines.map((l) => ({ currency: l.cur, amount: normalizeNumberInput(counted[l.cur] ?? '') || '0' })), note: note.trim() || null }, { idem }),
       { after: () => { onDone(); onClose(); }, ok: hasDiff ? 'سُكّر الصندوق وسُجّل الفرق' : 'سُكّر الصندوق — مطابق' },
     );
     setBusy(false);
@@ -326,9 +344,9 @@ function CloseDialog({ box, onClose, onDone }: { box: BoxRow; onClose: () => voi
             </table>
           )}
           {lines.map((l) => (
-            <Field key={l.cur} label={`المبلغ المعدود (${l.cur}) — المتوقع ${fmtNum(l.exp, 2)}`} required>
+            <Field key={l.cur} label={`المبلغ المعدود: ${curLabel(l.cur)} — المتوقع ${fmtNum(l.exp, 2)}`} required={l.exp !== 0} hint={l.exp === 0 ? 'اتركه فارغاً إن لم يوجد شيء بهذه العملة' : undefined}>
               <NumberInput value={counted[l.cur] ?? ''} onChange={(v) => setCounted((c) => ({ ...c, [l.cur]: v }))} placeholder="0.00" />
-              {l.diff != null && (
+              {l.diff != null && (l.exp !== 0 || l.diff !== 0) && (
                 <div style={{ marginTop: '.3rem' }}>
                   {l.diff === 0 ? <Badge tone="green">مطابق</Badge> : <Badge tone={l.diff < 0 ? 'red' : 'amber'}>{l.diff < 0 ? 'نقص' : 'زيادة'} {fmtNum(Math.abs(l.diff), 2)} {l.cur}</Badge>}
                 </div>
@@ -347,7 +365,7 @@ function CloseDialog({ box, onClose, onDone }: { box: BoxRow; onClose: () => voi
 // ───────────── hand-over / personal draw / deposit (never an expense) ─────────────
 function MoveDialog({ box, balances, canDeposit, onClose, onDone }: { box: BoxRow; balances: Balance[]; canDeposit: boolean; onClose: () => void; onDone: () => void }) {
   const s = useSession();
-  const currencies = s.list('finance.currencies', ['USD']);
+  const currencies = boxFirst(box, s.list('finance.currencies', ['USD']));
   const [idem] = useState(() => newKey('mov'));
   const targets = useApi<{ id: string; name: string; holder_name: string | null }[]>(`/cashboxes/${box.id}/transfer-targets`);
   const targetOpts = (targets.data ?? []).map((t) => ({ value: t.id, label: t.holder_name ? `${t.name} — ${t.holder_name}` : t.name }));
@@ -386,7 +404,7 @@ function MoveDialog({ box, balances, canDeposit, onClose, onDone }: { box: BoxRo
 // ───────────── an expense paid in cash from the box ─────────────
 function ExpenseDialog({ box, onClose, onDone }: { box: BoxRow; onClose: () => void; onDone: () => void }) {
   const s = useSession();
-  const currencies = s.list('finance.currencies', ['USD']);
+  const currencies = boxFirst(box, s.list('finance.currencies', ['USD']));
   const cats = useApi<{ id: string; name_ar: string; suggested_owner: string; is_active: boolean }[]>('/expense-categories');
   const [idem] = useState(() => newKey('cbx'));
   const options = (cats.data ?? []).filter((c) => c.is_active !== false).map((c) => ({ value: c.id, label: c.name_ar }));
@@ -419,6 +437,27 @@ function ExpenseDialog({ box, onClose, onDone }: { box: BoxRow; onClose: () => v
   );
 }
 
+// ───────────── the cash that was in the box when it was created, per currency (managers) ─────────────
+function OpeningDialog({ box, currency, onClose, onDone }: { box: BoxRow; currency: string; onClose: () => void; onDone: () => void }) {
+  const [idem] = useState(() => newKey('opn'));
+  return (
+    <FormModal
+      open
+      title={`رصيد البداية — ${CURRENCY[currency] ?? currency}`}
+      description={`المبلغ الموجود الآن في «${box.name}» بهذه العملة، ولم يُسجَّل من قبل. يُدخَل مرة واحدة فقط.`}
+      initial={{ amount: '' }}
+      fields={[{ name: 'amount', label: `المبلغ (${currency})`, type: 'number', required: true, ltr: true }]}
+      validate={(v) => (Number(normalizeNumberInput(String(v.amount))) > 0 ? null : 'أدخل مبلغاً أكبر من صفر')}
+      submitLabel="حفظ"
+      onClose={onClose}
+      onSubmit={async (v) => {
+        await api.post(`/cashboxes/${box.id}/opening`, { currency, amount: normalizeNumberInput(String(v.amount)) }, { idem });
+        onDone();
+      }}
+    />
+  );
+}
+
 // ───────────── create / edit a box (managers) ─────────────
 function BoxDialog({ box, onClose, onDone }: { box: BoxRow | null; onClose: () => void; onDone: () => void }) {
   const s = useSession();
@@ -430,27 +469,52 @@ function BoxDialog({ box, onClose, onDone }: { box: BoxRow | null; onClose: () =
       open
       title={box ? `تعديل ${box.name}` : 'صندوق جديد'}
       description={box ? undefined : 'ما يقبضه حامل الصندوق من الزبائن عند التسليم يدخل صندوقه تلقائياً.'}
-      initial={{ name: box?.name ?? 'صندوق الشام', holderId: box?.holderId ?? '', isActive: box?.isActive ?? true, notes: box?.notes ?? '', amount: '', currency: currencies[0] ?? 'USD' }}
+      initial={{ name: box?.name ?? 'صندوق الشام', holderId: box?.holderId ?? '', isActive: box?.isActive ?? true, notes: box?.notes ?? '', currencies: box?.currencies ?? ['USD', 'SYP'].filter((c) => currencies.includes(c)), amounts: {} as Record<string, string> }}
       fields={[
         { name: 'name', label: 'اسم الصندوق', required: true, maxLength: 80 },
         { name: 'holderId', label: 'مع من الصندوق', type: 'select', options, hint: 'المندوب الذي يحمل النقد' },
-        ...(box
-          ? [{ name: 'isActive', label: 'الصندوق فعّال', type: 'checkbox' as const }]
-          : [{ name: 'amount', label: 'المبلغ الموجود معه الآن', type: 'money' as const, currencies, hint: 'اتركه فارغاً إذا كان الصندوق فارغاً' }]),
+        ...(box ? [{ name: 'isActive', label: 'الصندوق فعّال', type: 'checkbox' as const }] : []),
         { name: 'notes', label: 'ملاحظات', type: 'textarea', rows: 2, maxLength: 2000 },
       ]}
       submitLabel="حفظ"
+      validate={(v) => (v.currencies.length ? null : 'اختر عملة واحدة على الأقل للصندوق')}
       onClose={onClose}
       onSubmit={async (v) => {
-        const base = { name: v.name, holderId: v.holderId || null, notes: v.notes || null };
+        const base = { name: v.name, holderId: v.holderId || null, notes: v.notes || null, currencies: v.currencies };
         if (box) await api.put(`/cashboxes/${box.id}`, { ...base, isActive: !!v.isActive });
         else {
-          const amt = normalizeNumberInput(String(v.amount ?? ''));
-          await api.post('/cashboxes', { ...base, opening: amt && Number(amt) > 0 ? [{ currency: v.currency, amount: amt }] : [] });
+          const opening = v.currencies.map((currency) => ({ currency, amount: normalizeNumberInput(v.amounts[currency] ?? '') })).filter((o) => Number(o.amount) > 0);
+          await api.post('/cashboxes', { ...base, opening });
         }
         onDone();
       }}
-    />
+    >
+      {(v, set) => (
+        <div style={{ marginTop: '1rem' }}>
+          <b className="small">عملات الصندوق</b>
+          <p className="small muted" style={{ margin: '.2rem 0 .6rem' }}>
+            لكل عملة رصيد مستقل داخل الصندوق نفسه.{!box && ' اكتب بجانب كل عملة المبلغ الموجود معه الآن، أو اترك الخانة فارغة.'}
+          </p>
+          <div className="stack" style={{ gap: '.5rem' }}>
+            {currencies.map((cur) => {
+              const on = v.currencies.includes(cur);
+              return (
+                <div key={cur} className="row-nowrap" style={{ gap: '.8rem', minHeight: 44, alignItems: 'center' }}>
+                  <div style={{ flex: '1 1 0' }}>
+                    <Checkbox checked={on} onChange={(x) => set({ currencies: x ? [...v.currencies, cur] : v.currencies.filter((c) => c !== cur) })} label={curLabel(cur)} />
+                  </div>
+                  {!box && on && (
+                    <div style={{ flex: '1 1 0' }}>
+                      <NumberInput value={v.amounts[cur] ?? ''} onChange={(x) => set({ amounts: { ...v.amounts, [cur]: x } })} placeholder="0.00" aria-label={`المبلغ الموجود الآن بالـ ${cur}`} />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </FormModal>
   );
 }
 

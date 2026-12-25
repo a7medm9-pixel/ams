@@ -38,6 +38,10 @@ export const config = {
   get trustProxy() {
     return process.env.TRUST_PROXY === '1';
   },
+  /** the header with the visitor's real address, when the host has one. Render (which sets RENDER=true) sits behind Cloudflare. */
+  get clientIpHeader() {
+    return process.env.CLIENT_IP_HEADER ?? (process.env.RENDER ? 'cf-connecting-ip' : '');
+  },
   get storageDir() {
     return process.env.STORAGE_DIR ?? '.data/files';
   },

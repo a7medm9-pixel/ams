@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {
-  boxDetail, closeBox, closingPreview, listBoxes, listClosings, recordMovement, saveBox, transferCash, transferTargets, voidMovement,
+  boxDetail, closeBox, closingPreview, enterOpening, listBoxes, listClosings, recordMovement, saveBox, transferCash, transferTargets, voidMovement,
 } from '../../finance/cashbox';
 import { cancelCashSend, confirmCashSend, listCashSends, reportCashSendProblem, sendCash } from '../../finance/cash-sends';
 import { recordExpense } from '../../finance/expenses';
@@ -9,6 +9,7 @@ import { body, currency, day, id, idempotencyKey, instant, money, note, query, q
 
 const USE = ['cashbox.use', 'cashbox.manage'];
 const amountLine = z.strictObject({ currency, amount: money });
+const boxCurrencies = z.array(currency).min(1).max(6).optional();
 
 export const cashboxRoutes: AnyRoute[] = [
   route({
@@ -17,13 +18,18 @@ export const cashboxRoutes: AnyRoute[] = [
   }),
   route({
     method: 'POST', path: '/cashboxes', tag: 'finance', summary: 'إنشاء صندوق (مع رصيد افتتاحي) — ما يقبضه حامله عند التسليم يدخل الصندوق تلقائياً', auth: 'staff', perm: ['cashbox.manage'], success: 201,
-    input: body({ name: str(80).min(2), holderId: id.nullable().optional(), notes: note.nullable().optional(), opening: z.array(amountLine).max(6).optional() }),
+    input: body({ name: str(80).min(2), holderId: id.nullable().optional(), notes: note.nullable().optional(), currencies: boxCurrencies, opening: z.array(amountLine).max(6).optional() }),
     handler: async ({ ctx, input }) => saveBox(ctx, input),
   }),
   route({
     method: 'PUT', path: '/cashboxes/:id', tag: 'finance', summary: 'تعديل صندوق (الاسم/الحامل/الإيقاف)', auth: 'staff', perm: ['cashbox.manage'],
-    input: body({ id, name: str(80).min(2), holderId: id.nullable().optional(), isActive: z.boolean().optional(), notes: note.nullable().optional() }),
+    input: body({ id, name: str(80).min(2), holderId: id.nullable().optional(), isActive: z.boolean().optional(), notes: note.nullable().optional(), currencies: boxCurrencies }),
     handler: async ({ ctx, input }) => saveBox(ctx, input),
+  }),
+  route({
+    method: 'POST', path: '/cashboxes/:id/opening', tag: 'finance', summary: 'المبلغ الموجود في الصندوق عند بدء استخدامه بعملة معيّنة (مرة واحدة لكل عملة)', auth: 'staff', perm: ['cashbox.manage'], success: 201, idempotent: true,
+    input: body({ id, currency, amount: money, idempotencyKey: idempotencyKey.nullable().optional() }),
+    handler: async ({ ctx, input: { id: boxId, ...rest } }) => enterOpening(ctx, boxId, rest),
   }),
   route({
     method: 'GET', path: '/cashboxes/:id', tag: 'finance', summary: 'كشف الصندوق: الرصيد وكل حركة دخلت أو خرجت', auth: 'staff', perm: USE,

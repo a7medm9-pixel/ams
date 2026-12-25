@@ -205,6 +205,7 @@
 | GET | `/api/v1/cashboxes` | الصناديق النقدية وأرصدتها (المندوب يرى صندوقه فقط) | staff | `cashbox.use` `cashbox.manage` |
 | POST | `/api/v1/cashboxes` | إنشاء صندوق (مع رصيد افتتاحي) — ما يقبضه حامله عند التسليم يدخل الصندوق تلقائياً | staff | `cashbox.manage` |
 | PUT | `/api/v1/cashboxes/:id` | تعديل صندوق (الاسم/الحامل/الإيقاف) | staff | `cashbox.manage` |
+| POST | `/api/v1/cashboxes/:id/opening` | المبلغ الموجود في الصندوق عند بدء استخدامه بعملة معيّنة (مرة واحدة لكل عملة) | staff | `cashbox.manage` |
 | GET | `/api/v1/cashboxes/:id` | كشف الصندوق: الرصيد وكل حركة دخلت أو خرجت | staff | `cashbox.use` `cashbox.manage` |
 | GET | `/api/v1/cashboxes/:id/closing-preview` | ما يجب أن يكون في الصندوق الآن (قبل الجرد والتسكير) | staff | `cashbox.use` `cashbox.manage` |
 | POST | `/api/v1/cashboxes/:id/close` | تسكير الصندوق: جرد المبلغ الفعلي، تسجيل الفرق، وتأكيد تحصيلات المندوب | staff | `cashbox.use` `cashbox.manage` |

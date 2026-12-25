@@ -61,7 +61,7 @@ sudo apt-get install postgresql-client-16   # pg_dump/pg_restore للنسخ ال
 ## 3) الوكيل العكسي و`TRUST_PROXY`
 
 - فعّل `TRUST_PROXY=1` **فقط** عندما يكون التطبيق خلف وكيلك أنت. عندها يُقرأ أول عنوان في `X-Forwarded-For` (لحدود المعدّل وسجل الدخول وسجل العمليات). **يجب أن يستبدل الوكيل الترويسة بالعنوان الحقيقي للمتصل** (`proxy_set_header X-Forwarded-For $remote_addr;` في nginx؛ Caddy يفعل ذلك افتراضياً). إن مرّرها كما وصلته أمكن للمهاجم تزييف عنوانه وتجاوز الحدود.
-- خلف Cloudflare أو CDN آخر: اضبط الوكيل على قراءة العنوان الحقيقي (real_ip) ثم أعد كتابة الترويسة بالقيمة الموثوقة.
+- خلف Cloudflare أو CDN آخر: اضبط الوكيل على قراءة العنوان الحقيقي (real_ip) ثم أعد كتابة الترويسة بالقيمة الموثوقة، أو سمِّ الترويسة التي يضع فيها المضيف العنوان الحقيقي في `CLIENT_IP_HEADER` (على Render تُستخدم `cf-connecting-ip` تلقائياً).
 - بدون `TRUST_PROXY` يُسجَّل العنوان «unknown» وتتشارك كل الطلبات سلّة حدّ واحدة — آمن لكنه أقل فائدة (تنبّه حالة النظام لذلك في الإنتاج).
 - بحجم رفع 10MB اضبط `client_max_body_size` (nginx) أو `request_body max_size` (Caddy) على 12MB.
 - خلف PgBouncer أضف `ignore_startup_parameters = options` (الجلسات تُفتح بـUTC عبر معامل بدء).

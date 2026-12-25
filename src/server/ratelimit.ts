@@ -34,9 +34,15 @@ export async function purgeRateLimits(q: Queryable, olderThanSec = 86400) {
   await q.query(`DELETE FROM rate_limits WHERE window_start < now() - ($1::double precision * interval '1 second')`, [olderThanSec]);
 }
 
-/** Client IP (X-Forwarded-For is trusted only when TRUST_PROXY=1, i.e. behind your own reverse proxy). */
-export function clientIp(headers: Headers, trustProxy: boolean): string {
+/**
+ * Client IP (proxy headers are trusted only when TRUST_PROXY=1, i.e. behind your own reverse proxy).
+ * `header`: the header the host itself sets with the visitor's address. Hosts that ADD to X-Forwarded-For instead of replacing it
+ * (Render) leave the visitor's own, forgeable value in first place, so there this header is read instead.
+ */
+export function clientIp(headers: Headers, trustProxy: boolean, header = ''): string {
   if (trustProxy) {
+    const own = header && headers.get(header);
+    if (own) return own.trim();
     const xff = headers.get('x-forwarded-for');
     if (xff) return xff.split(',')[0].trim();
     const real = headers.get('x-real-ip');

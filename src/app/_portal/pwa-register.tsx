@@ -1,5 +1,6 @@
 'use client';
 import { useEffect } from 'react';
+import '@/ui/install-store'; // catches the browser's install offer, which can come before any screen is ready
 
 /** Registers the tiny service worker (public/sw.js) in production only. It caches static assets and shows an offline page — no data. */
 export function PwaRegister() {

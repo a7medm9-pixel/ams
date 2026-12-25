@@ -1,8 +1,9 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
-  boxBalances, boxDetail, closeBox, closingPreview, listBoxes, listClosings, recordMovement, saveBox, transferCash, transferTargets, voidMovement,
+  boxBalances, boxDetail, closeBox, closingPreview, enterOpening, listBoxes, listClosings, recordMovement, saveBox, transferCash, transferTargets, voidMovement,
 } from '@/server/finance/cashbox';
 import { approveExpense, listExpenses, recordExpense, voidExpense } from '@/server/finance/expenses';
+import { setFxRate } from '@/server/finance/fx';
 import { recordPayment, reversePayment } from '@/server/finance/payments';
 import { courierBalances, createSettlement, openCollections, voidSettlement } from '@/server/finance/settlements';
 import { deliverFully, mkOrder, mkSupplier } from './flow-helpers';
@@ -89,7 +90,7 @@ describe('the courier’s cash box', () => {
     await expect(closeBox(w.courier, box, { counted: [{ currency: 'USD', amount: '23' }] })).rejects.toMatchObject({ code: 'REASON_REQUIRED' });
     const k = await closeBox(w.courier, box, { counted: [{ currency: 'USD', amount: '23' }], note: 'نقص 2 دولار فراطة' });
     expect(k.ref).toMatch(/^CLS-/);
-    expect(k.lines).toEqual([{ currency: 'USD', expected: '25.00', counted: '23.00', difference: '-2.00' }]);
+    expect(k.lines.filter((l) => l.currency !== 'SYP')).toEqual([{ currency: 'USD', expected: '25.00', counted: '23.00', difference: '-2.00' }]);
     expect(await bal()).toBe('23.00');
     expect(k.settlementId).toBeTruthy();
     const order = (await w.db.query<{ order_id: string }>("SELECT order_id FROM payments WHERE cash_box_id = $1 AND kind = 'delivery_collection'", [box])).rows[0].order_id;
@@ -156,5 +157,63 @@ describe('the courier’s cash box', () => {
     const d = await boxDetail(w.courier, box);
     expect(d.box.holderId).toBe(w.ids.courier);
     expect(d.ledger.length).toBeGreaterThan(5);
+  });
+});
+
+describe('one box, several currencies', () => {
+  let b2: string;
+  const cards = async () => (await listBoxes(w.accountant)).find((b) => b.id === b2)!;
+
+  it('keeps dollars and Syrian pounds apart, and shows both even when one is empty', async () => {
+    const old = (await listBoxes(w.accountant)).find((b) => b.holderId === w.ids.courier2)!;
+    await saveBox(w.accountant, { id: old.id, name: old.name, holderId: null, isActive: false });
+    b2 = (await saveBox(w.accountant, { name: 'صندوق بعملتين', holderId: w.ids.courier2, opening: [{ currency: 'USD', amount: '50' }] })).id;
+    const x = await cards();
+    expect(x.currencies).toEqual(['USD', 'SYP']);
+    expect(x.balances).toEqual([{ currency: 'USD', balance: '50.00' }, { currency: 'SYP', balance: '0.00' }]);
+    expect(x.openingDone).toEqual(['USD']);
+    expect((await boxDetail(w.courier2, b2)).balances).toEqual(x.balances);
+    await expect(saveBox(w.accountant, { name: 'مكرر', opening: [{ currency: 'USD', amount: '1' }, { currency: 'USD', amount: '2' }] })).rejects.toMatchObject({ code: 'DUPLICATE_CURRENCY' });
+    await expect(saveBox(w.accountant, { name: 'بلا عملة', currencies: [] })).rejects.toMatchObject({ code: 'CURRENCY_REQUIRED' });
+    await expect(saveBox(w.accountant, { name: 'عملة غير مفعلة', currencies: ['XXX'] })).rejects.toMatchObject({ code: 'CURRENCY_DISABLED' });
+  });
+
+  it('the pounds already in hand are entered later, by a manager, once', async () => {
+    await setFxRate(w.admin, { currency: 'SYP', rate: '12000', effectiveAt: new Date('2025-01-01T00:00:00Z'), source: 'test' });
+    await expect(enterOpening(w.courier2, b2, { currency: 'SYP', amount: '900000' })).rejects.toMatchObject({ status: 403 });
+    await expect(enterOpening(w.accountant, b2, { currency: 'USD', amount: '5' })).rejects.toMatchObject({ code: 'OPENING_DONE' });
+    await enterOpening(w.accountant, b2, { currency: 'SYP', amount: '900000' });
+    await expect(enterOpening(w.accountant, b2, { currency: 'SYP', amount: '1' })).rejects.toMatchObject({ code: 'OPENING_DONE' });
+    expect((await cards()).balances).toEqual([{ currency: 'USD', balance: '50.00' }, { currency: 'SYP', balance: '900000.00' }]);
+    // entered wrongly: voiding it lets the right amount be entered
+    const row = (await boxDetail(w.accountant, b2)).ledger.find((r) => r.type === 'opening' && r.currency === 'SYP')!;
+    await voidMovement(w.accountant, row.id, 'مبلغ خطأ');
+    await enterOpening(w.accountant, b2, { currency: 'SYP', amount: '750000' });
+    expect((await cards()).balances[1].balance).toBe('750000.00');
+  });
+
+  it('spending in one currency never touches the other', async () => {
+    await recordExpense(w.courier2, { categoryId: category, ownerType: 'general', amount: '50000', currency: 'SYP', paidTo: 'سرفيس', cashBoxId: b2 });
+    await recordMovement(w.courier2, b2, { kind: 'capital_transfer', amount: '20', currency: 'USD', recipient: 'أحمد' });
+    expect((await cards()).balances).toEqual([{ currency: 'USD', balance: '30.00' }, { currency: 'SYP', balance: '700000.00' }]);
+    await expect(recordMovement(w.courier2, b2, { kind: 'capital_transfer', amount: '31', currency: 'USD' })).rejects.toMatchObject({ code: 'INSUFFICIENT_CASH' });
+  });
+
+  it('the daily count covers each currency by itself', async () => {
+    expect((await closingPreview(w.courier2, b2)).expected.map((e) => e.currency)).toEqual(['USD', 'SYP']);
+    await expect(closeBox(w.courier2, b2, { counted: [{ currency: 'USD', amount: '30' }] })).rejects.toMatchObject({ code: 'COUNT_REQUIRED' });
+    const c = await closeBox(w.courier2, b2, { counted: [{ currency: 'USD', amount: '30' }, { currency: 'SYP', amount: '699000' }], note: 'فراطة' });
+    expect(c.lines).toEqual([
+      { currency: 'SYP', expected: '700000.00', counted: '699000.00', difference: '-1000.00' },
+      { currency: 'USD', expected: '30.00', counted: '30.00', difference: '0.00' },
+    ]);
+    expect((await cards()).balances).toEqual([{ currency: 'USD', balance: '30.00' }, { currency: 'SYP', balance: '699000.00' }]);
+  });
+
+  it('a currency can be added to the box later; a used one stays visible after it is taken off the list', async () => {
+    await saveBox(w.accountant, { id: b2, name: 'صندوق بعملتين', holderId: w.ids.courier2, currencies: ['USD', 'AED'] });
+    expect((await cards()).balances).toEqual([{ currency: 'USD', balance: '30.00' }, { currency: 'AED', balance: '0.00' }, { currency: 'SYP', balance: '699000.00' }]);
+    await saveBox(w.accountant, { id: b2, name: 'صندوق بعملتين', holderId: w.ids.courier2 }); // nothing said about currencies: unchanged
+    expect((await cards()).currencies).toEqual(['USD', 'AED']);
   });
 });

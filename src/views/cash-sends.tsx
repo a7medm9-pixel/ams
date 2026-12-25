@@ -154,9 +154,10 @@ export function CashSendsHistory({ boxId }: { boxId: string }) {
   );
 }
 
-export function SendCashDialog({ box, onClose, onDone }: { box: { id: string; name: string; holderName: string | null }; onClose: () => void; onDone: () => void }) {
+export function SendCashDialog({ box, onClose, onDone }: { box: { id: string; name: string; holderName: string | null; currencies: string[] }; onClose: () => void; onDone: () => void }) {
   const s = useSession();
-  const currencies = s.list('finance.currencies', ['USD']);
+  const enabled = s.list('finance.currencies', ['USD']);
+  const currencies = [...box.currencies.filter((c) => enabled.includes(c)), ...enabled.filter((c) => !box.currencies.includes(c))];
   const [idem] = useState(() => newKey('snd'));
   const toast = useToast();
   return (

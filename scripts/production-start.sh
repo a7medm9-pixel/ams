@@ -9,6 +9,7 @@ node_modules/.bin/tsx scripts/production-bootstrap.ts
 (
   while :; do
     node_modules/.bin/tsx scripts/worker.ts || true
+    echo '[start] the background worker ended: starting it again in 15 seconds'
     sleep 15
   done
 ) &

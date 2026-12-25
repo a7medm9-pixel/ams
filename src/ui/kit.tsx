@@ -172,7 +172,7 @@ export function Tabs<T extends string>({ tabs, value, onChange, label }: { tabs:
   );
 }
 
-export function KpiCard({ label, value, basis, href, provisional, tone, note, icon }: { label: string; value: ReactNode; basis?: string; href?: string; provisional?: boolean; tone?: 'good' | 'bad'; note?: string; icon?: IconName }) {
+export function KpiCard({ label, value, basis, href, provisional, tone, note, icon, action }: { label: string; value: ReactNode; basis?: string; href?: string; provisional?: boolean; tone?: 'good' | 'bad'; note?: string; icon?: IconName; action?: ReactNode }) {
   const body = (
     <>
       <div className="k-label">
@@ -183,6 +183,7 @@ export function KpiCard({ label, value, basis, href, provisional, tone, note, ic
       <div className="k-value">{value}</div>
       {note && <div className="k-basis" style={{ color: 'var(--amber-ink)' }}>{note}</div>}
       {basis && <div className="k-basis">{basis}</div>}
+      {action && <div style={{ marginTop: '.5rem' }}>{action}</div>}
     </>
   );
   const c = cx('kpi', provisional && 'provisional', tone);

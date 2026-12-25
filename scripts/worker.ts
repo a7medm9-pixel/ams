@@ -59,8 +59,12 @@ async function main() {
     // back off when the database keeps failing instead of hammering it
     const wait = Math.min(interval * 2 ** Math.min(failures, 4), 15 * 60_000);
     await new Promise<void>((res) => {
-      wake = res;
-      setTimeout(res, wait).unref();
+      // the timer must keep the process alive: the idle database connections close after a few seconds and would no longer do it
+      const timer = setTimeout(res, wait);
+      wake = () => {
+        clearTimeout(timer);
+        res();
+      };
     });
     wake = null;
   }

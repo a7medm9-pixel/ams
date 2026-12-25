@@ -30,6 +30,8 @@ export interface CashBox {
   is_active: boolean;
   notes: string | null;
   opened_at: Date;
+  /** the currencies the box keeps, each with its own balance */
+  currencies: string[];
 }
 
 export type MovementKind = 'opening' | 'owner_draw' | 'capital_transfer' | 'owner_deposit' | 'count_difference' | 'transfer_out' | 'transfer_in';
@@ -114,6 +116,23 @@ export async function boxBalances(q: Queryable, boxId: string, until?: Date): Pr
   return rows.map((r) => ({ currency: r.currency, balance: D(r.balance).toFixed(2) }));
 }
 
+/** The balances to show: every currency the box keeps (even at zero), then any other currency that moved through it. */
+const keptBalances = (b: Pick<CashBox, 'currencies'>, rows: BoxBalance[]): BoxBalance[] => [
+  ...b.currencies.map((currency) => rows.find((r) => r.currency === currency) ?? { currency, balance: '0.00' }),
+  ...rows.filter((r) => !b.currencies.includes(r.currency)),
+];
+
+/** Currencies whose starting cash is settled: it was entered, or a closing already counted that currency. */
+async function openingDone(q: Queryable, boxId: string): Promise<string[]> {
+  return (
+    await q.query<{ currency: string }>(
+      `SELECT currency::text AS currency FROM cash_movements WHERE box_id = $1 AND kind = 'opening' AND status = 'posted'
+       UNION SELECT l->>'currency' FROM cash_closings k, jsonb_array_elements(k.lines) l WHERE k.box_id = $1`,
+      [boxId],
+    )
+  ).rows.map((r) => r.currency);
+}
+
 // ───────────────────────── boxes ─────────────────────────
 export async function listBoxes(ctx: Ctx) {
   if (!isManager(ctx) && !can(ctx.actor, 'cashbox.use')) throw forbidden();
@@ -132,7 +151,7 @@ export async function listBoxes(ctx: Ctx) {
       `SELECT count(*)::int AS n FROM payments p WHERE p.cash_box_id = $1 AND p.kind = 'delivery_collection' AND p.entry_kind = 'payment' AND p.status = 'pending' AND p.reversed_at IS NULL`, [b.id])).rows[0].n : 0;
     out.push({
       id: b.id, name: b.name, holderId: b.holder_id, holderName: b.holder_name, isActive: b.is_active, notes: b.notes, openedAt: b.opened_at,
-      balances: await boxBalances(q, b.id), lastClosing: last ? { id: last.id, ref: last.ref, closedAt: last.closed_at, lines: last.lines } : null,
+      currencies: b.currencies, openingDone: await openingDone(q, b.id), balances: keptBalances(b, await boxBalances(q, b.id)), lastClosing: last ? { id: last.id, ref: last.ref, closedAt: last.closed_at, lines: last.lines } : null,
       unconfirmedCollections: open,
     });
   }
@@ -145,7 +164,9 @@ export interface SaveBoxInput {
   holderId?: string | null;
   isActive?: boolean;
   notes?: string | null;
-  /** only when creating: the cash already in the box */
+  /** the currencies the box keeps (default: US dollars and Syrian pounds) */
+  currencies?: string[];
+  /** only when creating: the cash already in the box, per currency */
   opening?: { currency: string; amount: string | number }[];
 }
 
@@ -154,6 +175,15 @@ export async function saveBox(ctx: Ctx, input: SaveBoxInput) {
   const name = input.name?.trim();
   if (!name || name.length < 2) throw badRequest('INVALID_NAME', 'اسم الصندوق قصير جداً');
   return inTx(ctx, async (tx, c) => {
+    const opening = (input.opening ?? []).filter((o) => !D(o.amount).isZero());
+    if (new Set(opening.map((o) => o.currency)).size !== opening.length) throw badRequest('DUPLICATE_CURRENCY', 'تكررت العملة نفسها في الرصيد الافتتاحي');
+    const currencies = input.currencies && [...new Set([...input.currencies, ...opening.map((o) => o.currency)])];
+    if (currencies) {
+      if (!currencies.length) throw badRequest('CURRENCY_REQUIRED', 'اختر عملة واحدة على الأقل للصندوق');
+      const enabled = (await loadSettings(tx)).get<string[]>('finance.currencies');
+      const off = currencies.find((x) => !enabled.includes(x));
+      if (off) throw badRequest('CURRENCY_DISABLED', `العملة ${off} غير مفعّلة`);
+    }
     if (input.holderId) {
       const u = (await tx.query<{ id: string; is_active: boolean }>('SELECT id, is_active FROM users WHERE id = $1', [input.holderId])).rows[0];
       if (!u || !u.is_active) throw badRequest('INVALID_HOLDER', 'المستخدم غير موجود أو غير فعّال');
@@ -169,18 +199,36 @@ export async function saveBox(ctx: Ctx, input: SaveBoxInput) {
       if ((b.holder_id !== (input.holderId ?? null) || input.isActive === false) && (await openSends(tx, b.id)).length) {
         throw conflict('HAS_OPEN_SENDS', 'في مبلغ أُرسل لحامل الصندوق ولم يؤكّد استلامه: يؤكّده أو ألغِه أولاً');
       }
-      await tx.query('UPDATE cash_boxes SET name = $2, holder_id = $3, is_active = $4, notes = $5 WHERE id = $1', [b.id, name, input.holderId ?? null, input.isActive ?? b.is_active, input.notes ?? null]);
+      await tx.query('UPDATE cash_boxes SET name = $2, holder_id = $3, is_active = $4, notes = $5, currencies = $6 WHERE id = $1', [b.id, name, input.holderId ?? null, input.isActive ?? b.is_active, input.notes ?? null, currencies ?? b.currencies]);
       await audit(c, { action: 'cashbox.update', entityType: 'cash_boxes', entityId: b.id });
       return { id: b.id };
     }
     const id = (
-      await tx.query<{ id: string }>('INSERT INTO cash_boxes(name, holder_id, notes, opened_at, created_by) VALUES ($1,$2,$3,$4,$5) RETURNING id', [name, input.holderId ?? null, input.notes ?? null, c.now(), c.actor!.id])
+      await tx.query<{ id: string }>(
+        'INSERT INTO cash_boxes(name, holder_id, notes, opened_at, created_by, currencies) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id',
+        [name, input.holderId ?? null, input.notes ?? null, c.now(), c.actor!.id, currencies ?? [...new Set(['USD', 'SYP', ...opening.map((o) => o.currency)])]],
+      )
     ).rows[0].id;
-    for (const o of input.opening ?? []) {
-      if (D(o.amount).isZero()) continue;
-      await insertMovement(tx, c, id, { kind: 'opening', amount: o.amount, currency: o.currency, note: 'الرصيد عند بدء استخدام الصندوق' });
-    }
+    for (const o of opening) await insertMovement(tx, c, id, { kind: 'opening', amount: o.amount, currency: o.currency, note: OPENING_NOTE });
     await audit(c, { action: 'cashbox.create', entityType: 'cash_boxes', entityId: id, after: { name, holderId: input.holderId ?? null } });
+    return { id };
+  });
+}
+
+const OPENING_NOTE = 'الرصيد عند بدء استخدام الصندوق';
+
+/** The cash that was already in the box in one currency, entered after the box was created. Once per currency, and never after a count of it. */
+export async function enterOpening(ctx: Ctx, boxId: string, input: { currency: string; amount: string | number; idempotencyKey?: string | null }) {
+  assertCan(ctx, 'cashbox.manage');
+  return withIdempotency(ctx, { scope: 'cashbox.opening', key: input.idempotencyKey, payload: { boxId, ...input, idempotencyKey: undefined } }, async (tx, c) => {
+    const b = await loadBox(tx, boxId, true);
+    await assertBoxWritable(tx, boxId, c.now());
+    if ((await openingDone(tx, boxId)).includes(input.currency)) {
+      throw conflict('OPENING_DONE', `رصيد البداية بالـ ${input.currency} مسجّل أو جرى تسكيره. إن كان المبلغ خطأً فألغِ حركة «رصيد افتتاحي» ثم أدخله من جديد`);
+    }
+    const id = await insertMovement(tx, c, boxId, { kind: 'opening', amount: input.amount, currency: input.currency, note: OPENING_NOTE });
+    if (!b.currencies.includes(input.currency)) await tx.query('UPDATE cash_boxes SET currencies = array_append(currencies, $2::text) WHERE id = $1', [boxId, input.currency]);
+    await audit(c, { action: 'cashbox.opening', entityType: 'cash_movements', entityId: id, after: { boxId, amount: String(input.amount), currency: input.currency } });
     return { id };
   });
 }
@@ -387,8 +435,8 @@ export async function boxDetail(ctx: Ctx, boxId: string, f: { from?: string; to?
   const holder = b.holder_id ? (await q.query<{ full_name: string }>('SELECT full_name FROM users WHERE id = $1', [b.holder_id])).rows[0]?.full_name ?? null : null;
   const last = await lastClosing(q, boxId);
   return {
-    box: { id: b.id, name: b.name, holderId: b.holder_id, holderName: holder, isActive: b.is_active, notes: b.notes, openedAt: b.opened_at },
-    balances: await boxBalances(q, boxId),
+    box: { id: b.id, name: b.name, holderId: b.holder_id, holderName: holder, isActive: b.is_active, notes: b.notes, openedAt: b.opened_at, currencies: b.currencies },
+    balances: keptBalances(b, await boxBalances(q, boxId)),
     lastClosing: last,
     ledger,
     period: { from, to },
@@ -406,7 +454,7 @@ export async function closingPreview(ctx: Ctx, boxId: string) {
   const now = ctx.now();
   const sum = async (sql: string) => (await q.query<{ currency: string; s: string }>(sql, [boxId, since, now])).rows.map((r) => ({ currency: r.currency, amount: D(r.s).toFixed(2) }));
   return {
-    expected: await boxBalances(q, boxId),
+    expected: keptBalances(b, await boxBalances(q, boxId)),
     since: last?.closed_at ?? null,
     /** sent to the holder but not confirmed: if it is already in the drawer it must be confirmed BEFORE the count, or it would look like a surplus */
     unconfirmedSends: await openSends(q, boxId),
@@ -445,7 +493,7 @@ export async function closeBox(ctx: Ctx, boxId: string, input: CloseInput) {
       counted.set(x.currency, v);
     }
     for (const [cur, v] of expected) if (!v.isZero() && !counted.has(cur)) throw badRequest('COUNT_REQUIRED', `أدخل المبلغ المعدود بالـ ${cur}`);
-    const currencies = [...new Set([...expected.keys(), ...counted.keys()])].sort();
+    const currencies = [...new Set([...b.currencies, ...expected.keys(), ...counted.keys()])].sort();
     const lines = currencies.map((cur) => {
       const e = expected.get(cur) ?? D(0);
       const k = counted.get(cur) ?? D(0);

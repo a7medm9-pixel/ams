@@ -6,6 +6,7 @@ import { api } from './api';
 import { FormModal } from './forms';
 import { useApi, useDebounced, useOnClickOutside } from './hooks';
 import { Icon, type IconName } from './icons';
+import { InstallReminder, InstallSteps, useInstall } from './install';
 import { MenuButton } from './kit';
 import { ROLE_LABEL } from './labels';
 import { useSession } from './session';
@@ -140,6 +141,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [pw, setPw] = useState(false);
+  const install = useInstall();
 
   useEffect(() => {
     try {
@@ -227,6 +229,7 @@ export function Shell({ children }: { children: ReactNode }) {
               items={[
                 { label: s.user.fullName, icon: 'user', disabled: true },
                 { divider: true, label: '' },
+                ...(install.way ? [{ label: 'تنزيل البرنامج على الهاتف', icon: 'download' as const, onClick: install.start }] : []),
                 { label: 'تغيير كلمة المرور', icon: 'key', onClick: () => setPw(true) },
                 { label: 'تسجيل الخروج', icon: 'logout', onClick: logout, danger: true },
               ]}
@@ -234,6 +237,7 @@ export function Shell({ children }: { children: ReactNode }) {
           </div>
         </header>
         <main id="main" className="content" tabIndex={-1}>
+          <InstallReminder install={install} />
           {children}
         </main>
       </div>
@@ -257,6 +261,7 @@ export function Shell({ children }: { children: ReactNode }) {
           {all.some((i) => i.badge === 'sends') && !mobile.some((i) => i.badge === 'sends') && <SendsBadge />}
         </a>
       </nav>
+      <InstallSteps install={install} />
       <FormModal
         open={pw}
         title="تغيير كلمة المرور"

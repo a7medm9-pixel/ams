@@ -57,7 +57,7 @@ describe('money sent to the cashier outside of orders', () => {
   it('the closing warns about it but does not count it; the holder and the box stay as they are until it is answered', async () => {
     const pv = await closingPreview(w.courier, box);
     expect(pv.unconfirmedSends).toEqual([{ currency: 'USD', amount: '500.00', count: 1 }]);
-    expect(pv.expected).toEqual([{ currency: 'USD', balance: '100.00' }]);
+    expect(pv.expected).toEqual([{ currency: 'USD', balance: '100.00' }, { currency: 'SYP', balance: '0.00' }]);
     await expect(saveBox(w.accountant, { id: box, name: 'صندوق الشام', holderId: w.ids.courier2 })).rejects.toMatchObject({ code: 'HAS_OPEN_SENDS' });
     await expect(saveBox(w.accountant, { id: box, name: 'صندوق الشام', holderId: w.ids.courier, isActive: false })).rejects.toMatchObject({ code: 'HAS_OPEN_SENDS' });
   });

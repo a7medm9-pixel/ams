@@ -217,7 +217,7 @@ export async function handle(req: Request, opts: HandleOptions = {}): Promise<Re
 
     const db = opts.db ?? (await getDb());
     const now = opts.now?.() ?? new Date();
-    const ip = clientIp(req.headers, config.trustProxy);
+    const ip = clientIp(req.headers, config.trustProxy, config.clientIpHeader);
     const userAgent = (req.headers.get('user-agent') ?? '').slice(0, 300);
     const cookies = parseCookies(req.headers.get('cookie'));
 
