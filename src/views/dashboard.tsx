@@ -9,6 +9,7 @@ import { Icon } from '@/ui/icons';
 import { Alert, Badge, Card, ErrorState, KpiCard, Money, PageHead, Skeleton } from '@/ui/kit';
 import { COUNTRY, ORDER_STATUS, SERVICE_TYPE, optionsOf } from '@/ui/labels';
 import { useSession } from '@/ui/session';
+import { BoxPaymentsBanner } from './box-payments';
 import { CashSendsBanner } from './cash-sends';
 
 interface Kpi { key: string; label: string; value: string | number | null; unit: 'count' | 'usd' | 'pct'; basis: string; provisional?: boolean; href?: string; note?: string }
@@ -75,6 +76,7 @@ export function DashboardView() {
       />
 
       <CashSendsBanner />
+      <BoxPaymentsBanner />
 
       <div className="card card-pad" style={{ marginBottom: '1rem' }}>
         <div className="row">

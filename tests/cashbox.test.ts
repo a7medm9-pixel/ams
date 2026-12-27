@@ -3,6 +3,7 @@ import { ltr } from '@/lib/exchange';
 import {
   boxBalances, boxDetail, closeBox, closingPreview, enterOpening, exchangeCash, listBoxes, listClosings, recordMovement, saveBox, transferCash, transferTargets, voidMovement,
 } from '@/server/finance/cashbox';
+import { confirmBoxPayment } from '@/server/finance/box-payments';
 import { approveExpense, listExpenses, recordExpense, voidExpense } from '@/server/finance/expenses';
 import { setFxRate } from '@/server/finance/fx';
 import { recordPayment, reversePayment } from '@/server/finance/payments';
@@ -115,16 +116,18 @@ describe('the courier’s cash box', () => {
     await expect(w.db.query('DELETE FROM cash_closings WHERE box_id = $1', [box])).rejects.toThrow();
   });
 
-  it('a payment booked into the box by the accountant and then reversed leaves the box on the day of the reversal', async () => {
+  it('a payment recorded into the box by the accountant, confirmed and then reversed leaves the box on the day of the reversal', async () => {
     const o = await mkOrder(w, { items: [{ qty: 1, sell: '40' }] });
     const p = await recordPayment(w.accountant, { orderId: o.orderId, kind: 'later', amount: '40', currency: 'USD', method: 'cash', cashBoxId: box });
+    expect(await bal()).toBe('23.00'); // the holder of the box says when it arrived (tests/box-payments.test.ts)
+    await confirmBoxPayment(w.courier, p.id);
     expect(await bal()).toBe('63.00');
     await reversePayment(w.accountant, p.id, 'دفعة مكررة');
     expect(await bal()).toBe('23.00');
     const d = await boxDetail(w.accountant, box);
     expect(d.ledger.map((r) => r.label)).toContain('عكس دفعة');
-    // the sales person cannot book into a box
-    await expect(recordPayment(w.sales, { orderId: o.orderId, kind: 'later', amount: '1', currency: 'USD', method: 'cash', cashBoxId: box })).rejects.toMatchObject({ status: 404 });
+    // a refund out of the box is not for the sales person
+    await expect(recordPayment(w.sales, { orderId: o.orderId, kind: 'refund', amount: '1', currency: 'USD', method: 'cash', cashBoxId: box, note: 'x' })).rejects.toMatchObject({ status: 403 });
   });
 
   it('cash moves from one box to another as one linked pair, cancelled together', async () => {

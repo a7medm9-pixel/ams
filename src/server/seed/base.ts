@@ -34,6 +34,7 @@ export const TASK_RULES: { key: string; name: string; description: string; param
   { key: 'ready_not_assigned', name: 'طلب جاهز للتسليم دون إسناد', description: 'طرود جاهزة للتسليم ولم تُسند لمندوب', params: { hours: 24 }, role: 'logistics', priority: 'high' },
   { key: 'balance_after_delivery', name: 'رصيد مستحق بعد التسليم', description: 'طلب مُسلَّم وبقي عليه مبلغ غير مدفوع', params: { days: 2 }, role: 'accountant', priority: 'high' },
   { key: 'payment_pending_approval', name: 'دفعات بانتظار الاعتماد', description: 'دفعات مسجلة ولم تُعتمد', params: { hours: 24 }, role: 'accountant', priority: 'normal' },
+  { key: 'box_payment_unconfirmed', name: 'دفعة زبون لم يؤكّد الصندوق استلامها', description: 'دفعة سُجّلت على صندوق ولم يجب حامله بعد المدة المحددة، أو أجاب أنها لم تصل', params: { hours: 24 }, role: 'accountant', priority: 'high' },
   { key: 'courier_unsettled', name: 'مبالغ مندوب غير مسوّاة', description: 'مبالغ محصّلة لدى مندوب لم تُسوَّ مع المحاسب', params: { days: 2 }, role: 'accountant', priority: 'high' },
   { key: 'cash_send_unconfirmed', name: 'مبلغ مرسل للكاشير لم يؤكَّد استلامه', description: 'مبلغ أرسلته الإدارة لحامل صندوق ولم يؤكّد استلامه بعد المدة المحددة، أو أبلغ عن مشكلة فيه', params: { hours: 24 }, role: 'accountant', priority: 'high' },
   { key: 'shipment_unclosed', name: 'شحنة مستلمة بلا إغلاق مالي', description: 'شحنة استُلمت ولم تُغلق ماليًا', params: { days: 7 }, role: 'accountant', priority: 'normal' },

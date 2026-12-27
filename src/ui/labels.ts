@@ -121,7 +121,7 @@ export const AUDIT_ACTION: Record<string, string> = {
   'import.commit': 'اعتماد استيراد', 'import.create': 'رفع ملف استيراد', 'notification.confirm_sent': 'تأكيد إرسال رسالة', 'notification_template.update': 'تعديل قالب رسالة',
   'order.cancel': 'إلغاء طلب', 'order.confirm_without_deposit': 'تأكيد طلب دون عربون', 'order.dispute': 'تسجيل نزاع على طلب', 'order.item_cancel': 'إلغاء بند من طلب',
   'order.reassign': 'نقل طلب إلى موظف آخر', 'order.regenerate_tracking': 'تجديد رابط التتبع', 'order.statement_print': 'طباعة كشف حساب طلب', 'package.cancel': 'إلغاء طرد', 'package.confirm_loss': 'تأكيد فقد طرد',
-  'package.mark_found': 'تسجيل العثور على طرد', 'payment.reverse': 'عكس دفعة', 'portal.feedback': 'تقييم من العميل', 'portal.login': 'دخول عميل إلى البوابة',
+  'package.mark_found': 'تسجيل العثور على طرد', 'payment.reverse': 'عكس دفعة', 'payment.box_receive': 'تأكيد استلام دفعة في الصندوق', 'payment.box_missing': 'دفعة لم تصل إلى الصندوق', 'portal.feedback': 'تقييم من العميل', 'portal.login': 'دخول عميل إلى البوابة',
   'purchase.cancel': 'إلغاء عملية شراء', 'purchase.correct_cost': 'تصحيح تكلفة شراء', 'role.save': 'حفظ دور', 'setting.change': 'تعديل إعداد', 'setting.reset': 'إعادة إعداد إلى الافتراضي',
   'settlement.create': 'تسوية مع مندوب', 'settlement.void': 'إلغاء تسوية', 'shipment.arrive': 'تسجيل وصول شحنة', 'shipment.cancel': 'إلغاء شحنة', 'shipment.close': 'إغلاق شحنة',
   'shipment.confirm': 'تأكيد شحنة', 'shipment.create': 'إنشاء شحنة', 'shipment.depart': 'تسجيل مغادرة شحنة', 'shipment.receive': 'استلام شحنة', 'shipment.remove_packages': 'إخراج طرود من شحنة',

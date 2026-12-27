@@ -114,6 +114,8 @@ export async function entityVisible(q: Queryable, ctx: Ctx, type: string | null,
       return exists(`SELECT 1 FROM order_items oi JOIN orders o ON o.id = oi.order_id WHERE oi.id = $1 AND ${orderCond('o', p)}`, p);
     }
     case 'payments': {
+      // the holder of the box it was paid into sees the transfer slip: they have to say whether the money arrived
+      if ((can(a, 'cashbox.use') || can(a, 'cashbox.manage')) && (await exists('SELECT 1 FROM payments pay JOIN cash_boxes b ON b.id = pay.confirm_box_id WHERE pay.id = $1 AND b.holder_id = $2', [id, a.id]))) return true;
       if (!can(a, 'payments.view') && !can(a, 'orders.view_prices')) return false;
       const p: unknown[] = [id];
       return exists(`SELECT 1 FROM payments pay JOIN orders o ON o.id = pay.order_id WHERE pay.id = $1 AND ${orderCond('o', p)}`, p);

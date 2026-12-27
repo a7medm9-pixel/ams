@@ -10,11 +10,12 @@ import { useApi, useDisclosure } from '@/ui/hooks';
 import { Icon } from '@/ui/icons';
 import { AttachmentField, AttachmentLink, type UploadedFile } from '@/ui/attachments';
 import { ActionButton, Alert, Badge, Card, Empty, ErrorState, KpiCard, Loading, MenuButton, Money, PageHead, Ref, StatusBadge, Tabs } from '@/ui/kit';
-import { APPROVAL, EXPENSE_STATUS, OWNER_TYPE, PAYMENT_KIND, PAYMENT_METHOD, countryName, label, optionsOf, optionsOfL } from '@/ui/labels';
+import { EXPENSE_STATUS, OWNER_TYPE, PAYMENT_KIND, PAYMENT_METHOD, countryName, label, optionsOf, optionsOfL } from '@/ui/labels';
 import { useConfirm } from '@/ui/modal';
 import { useSession } from '@/ui/session';
 import { DataTable, type Col, type FilterDef, type Paged } from '@/ui/table';
 import { useToast } from '@/ui/toast';
+import { PaymentStatus, waitsForBox } from './box-payments';
 import { CommissionsTab } from './commissions';
 import { SettlementsTab } from './settlements';
 
@@ -73,6 +74,8 @@ interface PaymentRow {
   note: string | null; reject_reason: string | null; received_by_name: string | null; received_by: string | null; created_by_name: string | null; created_by: string | null; delivery_id: string | null;
   /** courier collections only: how much of it the courier has already handed to the accountant */
   settled_amount: string | null;
+  /** the cash box whose holder has to confirm (or confirmed) receiving it */
+  confirm_box_id: string | null; box_problem_note: string | null; box_holder_name: string | null; box_confirmed_by: string | null;
 }
 
 function PaymentsTab() {
@@ -136,7 +139,7 @@ function PaymentsTab() {
       key: 'status', header: 'الحالة',
       cell: (p) => (
         <div>
-          <StatusBadge map={APPROVAL} value={p.reversed_at ? 'void' : p.status} />
+          <PaymentStatus p={p} />
           {p.reject_reason && <div className="faint" style={{ fontSize: '.78rem' }}>{p.reject_reason}</div>}
           {p.kind === 'delivery_collection' && p.status === 'pending' && (
             <div className="faint" style={{ fontSize: '.78rem' }}>
@@ -160,7 +163,7 @@ function PaymentsTab() {
         );
         return (
           <span className="row-nowrap" onClick={(e) => e.stopPropagation()}>
-            {p.status === 'pending' && canApprove && (!collection || fullySettled) && approveNow}
+            {p.status === 'pending' && canApprove && !waitsForBox(p) && (!collection || fullySettled) && approveNow}
             {p.status === 'pending' && collection && !fullySettled && s.can('settlements.manage') && (
               <Link className="btn btn-sm btn-primary" href="/app/finance/settlements">تسوية المندوب</Link>
             )}
@@ -206,7 +209,7 @@ function PaymentsTab() {
           label="بانتظار الاعتماد"
           value={pending.data ? fmtNum(pending.data.total) : '…'}
           tone={pending.data && pending.data.total > 0 ? 'bad' : undefined}
-          basis="الدفعات المعلّقة لا تُحتسب على الطلب حتى يعتمدها المحاسب"
+          basis="لا تُحتسب على الطلب حتى يؤكّد الصندوق استلامها، أو يعتمدها المحاسب إن وصلت للإدارة"
           href="/app/finance/payments?status=pending"
         />
       </div>

@@ -77,6 +77,14 @@ async function openSends(q: Queryable, boxId: string) {
   ).rows.map((r) => ({ currency: r.currency, amount: D(r.amount).toFixed(2), count: r.n }));
 }
 
+/** Customer payments said to have arrived in the box, which its holder has not confirmed yet, per currency (not part of the balance either). */
+async function waitingPayments(q: Queryable, boxId: string) {
+  return (
+    await q.query<{ currency: string; amount: string; n: number }>(
+      "SELECT currency, SUM(amount)::text AS amount, count(*)::int AS n FROM payments WHERE confirm_box_id = $1 AND status = 'pending' GROUP BY currency ORDER BY currency", [boxId])
+  ).rows.map((r) => ({ currency: r.currency, amount: D(r.amount).toFixed(2), count: r.n }));
+}
+
 export async function lastClosing(q: Queryable, boxId: string) {
   return (await q.query<{ id: string; ref: string; closed_at: Date; lines: any; note: string | null }>('SELECT id, ref, closed_at, lines, note FROM cash_closings WHERE box_id = $1 ORDER BY closed_at DESC LIMIT 1', [boxId])).rows[0] ?? null;
 }
@@ -91,6 +99,9 @@ export async function assertBoxWritable(q: Queryable, boxId: string, at: Date) {
   }
   return b;
 }
+
+/** When a payment entered the box: the holder's confirmation, if there was one to wait for. */
+const BOXED_AT = 'COALESCE(p.boxed_at, p.paid_at)';
 
 /** A payment row's effect on the box: refunds go out, and a reversal undoes its original on the day it is booked (closed periods stay as counted). */
 const PAY_SIGNED = `(CASE WHEN p.kind = 'refund' THEN -1 ELSE 1 END) * (CASE WHEN p.entry_kind = 'reversal' THEN -1 ELSE 1 END) * p.amount`;
@@ -107,7 +118,7 @@ export async function boxBalances(q: Queryable, boxId: string, until?: Date): Pr
       `SELECT currency, SUM(v)::text AS balance FROM (
          SELECT p.currency, ${PAY_SIGNED} AS v
            FROM payments p
-          WHERE p.cash_box_id = $1 AND p.status <> 'rejected' AND ($2::timestamptz IS NULL OR p.paid_at <= $2)
+          WHERE p.cash_box_id = $1 AND p.status <> 'rejected' AND ($2::timestamptz IS NULL OR ${BOXED_AT} <= $2)
          UNION ALL
          SELECT e.currency, -e.amount FROM expenses e WHERE e.cash_box_id = $1 AND e.status <> 'void' AND ($2::timestamptz IS NULL OR e.expense_date <= $2)
          UNION ALL
@@ -201,6 +212,10 @@ export async function saveBox(ctx: Ctx, input: SaveBoxInput) {
       }
       if ((b.holder_id !== (input.holderId ?? null) || input.isActive === false) && (await openSends(tx, b.id)).length) {
         throw conflict('HAS_OPEN_SENDS', 'في مبلغ أُرسل لحامل الصندوق ولم يؤكّد استلامه: يؤكّده أو ألغِه أولاً');
+      }
+      // a new holder can answer for them, but without a holder (or with the box closed down) nobody could
+      if ((!input.holderId || input.isActive === false) && (await waitingPayments(tx, b.id)).length) {
+        throw conflict('HAS_WAITING_PAYMENTS', 'في دفعات زبائن تنتظر تأكيد حامل الصندوق: يؤكّدها أو تُرفض أولاً');
       }
       await tx.query('UPDATE cash_boxes SET name = $2, holder_id = $3, is_active = $4, notes = $5, currencies = $6 WHERE id = $1', [b.id, name, input.holderId ?? null, input.isActive ?? b.is_active, input.notes ?? null, currencies ?? b.currencies]);
       await audit(c, { action: 'cashbox.update', entityType: 'cash_boxes', entityId: b.id });
@@ -448,12 +463,12 @@ export async function boxDetail(ctx: Ctx, boxId: string, f: { from?: string; to?
   const rows = (
     await q.query<any>(
       `SELECT * FROM (
-         SELECT p.id, 'payment' AS source, p.kind AS type, p.paid_at AS at, p.currency,
+         SELECT p.id, 'payment' AS source, p.kind AS type, ${BOXED_AT} AS at, p.currency,
                 (${PAY_SIGNED})::text AS amount,
                 CASE WHEN p.entry_kind = 'reversal' THEN 'reversal' WHEN p.reversed_at IS NOT NULL THEN 'reversed' ELSE p.status END AS status,
                 cu.full_name AS details, o.id AS order_id, o.ref AS order_ref, u.full_name AS by, NULL::jsonb AS lines
-           FROM payments p JOIN orders o ON o.id = p.order_id JOIN customers cu ON cu.id = o.customer_id LEFT JOIN users u ON u.id = COALESCE(p.received_by, p.created_by)
-          WHERE p.cash_box_id = $1 AND p.paid_at >= $2 AND p.paid_at < $3
+           FROM payments p JOIN orders o ON o.id = p.order_id JOIN customers cu ON cu.id = o.customer_id LEFT JOIN users u ON u.id = COALESCE(p.received_by, CASE WHEN p.boxed_at IS NOT NULL THEN p.approved_by END, p.created_by)
+          WHERE p.cash_box_id = $1 AND ${BOXED_AT} >= $2 AND ${BOXED_AT} < $3
          UNION ALL
          SELECT e.id, 'expense', e.kind, e.expense_date, e.currency, (-e.amount)::text, e.status,
                 concat_ws(' — ', ec.name_ar, NULLIF(e.paid_to, ''), NULLIF(e.description, '')), o.id, o.ref, u.full_name, NULL
@@ -526,9 +541,11 @@ export async function closingPreview(ctx: Ctx, boxId: string) {
     since: last?.closed_at ?? null,
     /** sent to the holder but not confirmed: if it is already in the drawer it must be confirmed BEFORE the count, or it would look like a surplus */
     unconfirmedSends: await openSends(q, boxId),
+    /** the same for customers' payments that wait for the holder's confirmation */
+    waitingPayments: await waitingPayments(q, boxId),
     previous: last ? { ref: last.ref, closedAt: last.closed_at, lines: last.lines } : null,
     activity: {
-      collections: await sum(`SELECT currency, SUM(${PAY_SIGNED})::text AS s FROM payments p WHERE cash_box_id = $1 AND status <> 'rejected' AND paid_at > $2 AND paid_at <= $3 GROUP BY currency`),
+      collections: await sum(`SELECT currency, SUM(${PAY_SIGNED})::text AS s FROM payments p WHERE cash_box_id = $1 AND status <> 'rejected' AND ${BOXED_AT} > $2 AND ${BOXED_AT} <= $3 GROUP BY currency`),
       expenses: await sum(`SELECT currency, SUM(amount)::text AS s FROM expenses WHERE cash_box_id = $1 AND status <> 'void' AND expense_date > $2 AND expense_date <= $3 GROUP BY currency`),
       toOwner: await sum(`SELECT currency, SUM(amount)::text AS s FROM cash_movements WHERE box_id = $1 AND status = 'posted' AND kind IN ('owner_draw','capital_transfer') AND occurred_at > $2 AND occurred_at <= $3 GROUP BY currency`),
       deposits: await sum(`SELECT currency, SUM(amount)::text AS s FROM cash_movements WHERE box_id = $1 AND status = 'posted' AND kind IN ('owner_deposit','opening') AND occurred_at > $2 AND occurred_at <= $3 GROUP BY currency`),

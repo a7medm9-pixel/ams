@@ -127,7 +127,7 @@ function UsersTab() {
         </div>
       ),
     },
-    { key: 'mfa', header: 'التحقق بخطوتين', cell: (r) => (r.totp_enabled ? <Badge tone="green">مفعّل</Badge> : <Badge tone="gray">غير مفعّل</Badge>), nowrap: true, hideOnMobile: true },
+    { key: 'mfa', header: 'رمز ثانٍ عند الدخول', cell: (r) => (r.totp_enabled ? <Badge tone="green">نعم</Badge> : <span className="faint">لا</span>), nowrap: true, hideOnMobile: true },
     { key: 'last', header: 'آخر دخول', sort: (r) => r.last_login_at, cell: (r) => (r.last_login_at ? <span title={fmtDateTime(r.last_login_at)}>{timeAgo(r.last_login_at)}</span> : <span className="faint">لم يدخل بعد</span>), nowrap: true },
     { key: 'status', header: 'الحالة', sort: (r) => (r.is_active ? 1 : 0), cell: (r) => (r.is_active ? <Badge tone="green">فعّال</Badge> : <Badge tone="red">معطّل</Badge>), nowrap: true },
     {
@@ -682,7 +682,7 @@ function SecurityPane({ d, onSaved }: { d: UserDetail; onSaved: () => void }) {
       <KV
         cols={2}
         rows={[
-          ['التحقق بخطوتين', d.totp_enabled ? <Badge key="m" tone="green">مفعّل</Badge> : <Badge key="m" tone="gray">غير مفعّل</Badge>],
+          ['رمز ثانٍ عند الدخول', d.totp_enabled ? <Badge key="m" tone="green">نعم (التحقق بخطوتين)</Badge> : 'لا، يدخل بكلمة السر فقط'],
           ['آخر دخول', d.last_login_at ? `${fmtDateTime(d.last_login_at)} (${timeAgo(d.last_login_at)})` : 'لم يدخل بعد'],
           ['حالة الحساب', d.is_active ? 'فعّال' : 'معطّل'],
           ['أُنشئ في', fmtDateTime(d.created_at)],

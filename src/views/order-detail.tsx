@@ -10,7 +10,7 @@ import { useApi, useDisclosure } from '@/ui/hooks';
 import { Icon } from '@/ui/icons';
 import { ActionButton, Alert, Badge, Card, CopyButton, Empty, ErrorState, KV, Loading, MenuButton, Money, PageHead, Phone, Ref, StatusBadge, Tabs } from '@/ui/kit';
 import {
-  ADJUSTMENT_KIND, ADJUSTMENT_STATUS, APPROVAL, COUNTRY, DELIVERY_STATUS, DISPUTE_STATUS, EXCEPTION_STATUS, EXCEPTION_TYPE, NOTIFY_STATUS, ORDER_STATUS, PACKAGE_STATUS,
+  ADJUSTMENT_KIND, ADJUSTMENT_STATUS, COUNTRY, DELIVERY_STATUS, DISPUTE_STATUS, EXCEPTION_STATUS, EXCEPTION_TYPE, NOTIFY_STATUS, ORDER_STATUS, PACKAGE_STATUS,
   PAYMENT_KIND, PAYMENT_METHOD, PAYMENT_STATUS, PRIORITY, SERVICE_TYPE, SHIPPING_METHOD_LONG, SOURCE, flag, label, optionsOf, SHIP_FROM,
 } from '@/ui/labels';
 import { useConfirm } from '@/ui/modal';
@@ -18,6 +18,7 @@ import { useUserOptions } from '@/ui/refs';
 import { useSession } from '@/ui/session';
 import { useMutation } from '@/ui/forms';
 import { useToast } from '@/ui/toast';
+import { PaymentStatus, waitsForBox } from './box-payments';
 import { ConsentAlert, ConsentCard, SendApprovalDialog } from './order-consent';
 
 type Tab = 'payments' | 'logistics' | 'timeline' | 'exceptions' | 'files' | 'messages';
@@ -104,7 +105,7 @@ export function OrderDetailView({ id }: { id: string }) {
         const need = Number(o.depositRequired);
         toast.err(
           pending > 0 && approved + pending >= need
-            ? 'لا يمكن تأكيد الطلب قبل اعتماد العربون: الدفعة مسجَّلة وبانتظار اعتماد المحاسب.'
+            ? 'لا يمكن تأكيد الطلب بعد: العربون مسجَّل، وبانتظار أن يؤكّد الصندوق استلامه (أو تعتمده الإدارة إن وصلها مباشرة).'
             : `لا يمكن تأكيد الطلب قبل اعتماد العربون: المعتمد ${fmtNum(approved, 2)} ${cur} من أصل ${fmtNum(need, 2)} ${cur}. سجّل دفعة إضافية أو اطلب الاستثناء من الإدارة.`,
         );
         return;
@@ -334,7 +335,7 @@ export function OrderDetailView({ id }: { id: string }) {
                           </td>
                           <td data-label="الطريقة">{label(PAYMENT_METHOD, p.method)}</td>
                           <td data-label="الحالة">
-                            <StatusBadge map={APPROVAL} value={p.reversed_at ? 'void' : p.status} />
+                            <PaymentStatus p={p} />
                             {p.reject_reason && <div className="small muted">{p.reject_reason}</div>}
                             {p.delivery_id && p.status === 'approved' ? null : p.delivery_id && <div className="small muted">نقد لدى المندوب</div>}
                           </td>
@@ -342,9 +343,20 @@ export function OrderDetailView({ id }: { id: string }) {
                           <td data-label="التاريخ" className="nowrap"><span className="num">{fmtDate(p.paid_at)}</span></td>
                           <td data-label="" className="end">
                             <span className="row-nowrap">
+                              {waitsForBox(p) && !s.can('payments.approve') && p.created_by === s.user.id && (
+                                <ActionButton
+                                  small className="btn"
+                                  onClick={async () => {
+                                    const reason = await askReason({ title: 'إلغاء الدفعة', message: 'تُلغى الدفعة قبل أن يؤكّدها الصندوق. سجّلها من جديد بالبيانات الصحيحة إن لزم.', confirmLabel: 'إلغاء الدفعة', danger: true, label: 'السبب' });
+                                    if (reason !== null) await m.run(() => api.post(`/payments/${p.id}/reject`, { reason }), { ok: 'أُلغيت الدفعة', after: refreshAll });
+                                  }}
+                                >
+                                  إلغاء
+                                </ActionButton>
+                              )}
                               {p.status === 'pending' && s.can('payments.approve') && (
                                 <>
-                                  <ActionButton small className="btn btn-primary" onClick={act(() => api.post(`/payments/${p.id}/approve`), 'اعتُمدت الدفعة')}>اعتماد</ActionButton>
+                                  {!waitsForBox(p) && <ActionButton small className="btn btn-primary" onClick={act(() => api.post(`/payments/${p.id}/approve`), 'اعتُمدت الدفعة')}>اعتماد</ActionButton>}
                                   <ActionButton
                                     small className="btn"
                                     onClick={async () => {
@@ -819,12 +831,21 @@ function safeHost(u: string): string {
 }
 
 // ───────────────────────────── dialogs ─────────────────────────────
+/** the money went straight to the management (a transfer to the owner), not into a cash box */
+const MANAGEMENT = 'management';
+
 function PaymentDialog({ open, onClose, orderId, cur, remaining, after }: { open: boolean; onClose: () => void; orderId: string; cur: string; remaining: string; after: () => void }) {
   const s = useSession();
   const toast = useToast();
   const [key, setKey] = useState(() => newKey('pay'));
   const currencies = s.list('finance.currencies', ['USD']);
+  // where the money arrived decides who says so: the holder of the box, or the management for money sent straight to it
+  const boxes = useApi<{ id: string; name: string; holderName: string; mine: boolean }[]>(s.can('payments.record') ? '/payments/boxes' : null);
+  const boxOf = (v: Record<string, any>) => (boxes.data ?? []).find((b) => b.id === v.box);
   const fields: FieldDef[] = [
+    ...(boxes.data?.length
+      ? [{ name: 'box', label: 'أين وصل المبلغ؟', type: 'select', required: true, span: 2, options: [...boxes.data.map((b) => ({ value: b.id, label: `${b.name} — ${b.holderName}` })), { value: MANAGEMENT, label: 'للإدارة مباشرة (ليس للصندوق)' }] } as FieldDef]
+      : []),
     { name: 'kind', label: 'نوع الدفعة', type: 'select', required: true, options: [{ value: 'deposit', label: 'عربون' }, { value: 'later', label: 'دفعة لاحقة' }] },
     { name: 'amount', label: 'المبلغ', type: 'money', currencyName: 'currency', currencies, required: true, span: 2, hint: Number(remaining) > 0 ? `المتبقي على الطلب: ${fmtNum(remaining, 2)} ${cur}` : undefined },
     { name: 'method', label: 'طريقة الدفع', type: 'select', required: true, options: s.list('finance.payment_methods', ['cash']).map((x) => ({ value: x, label: label(PAYMENT_METHOD, x) })) },
@@ -833,28 +854,35 @@ function PaymentDialog({ open, onClose, orderId, cur, remaining, after }: { open
   ];
   return (
     <FormModal
-      open={open}
+      open={open && (!!boxes.data || !!boxes.error)}
       title="تسجيل دفعة"
-      description={`تُقفل عملة الدفعة وسعر صرفها وقت التسجيل${s.can('payments.approve') ? '.' : '، وتنتظر اعتماد المحاسب قبل أن تُحتسب.'}`}
+      description="تُقفل عملة الدفعة وسعر صرفها وقت التسجيل."
       onClose={onClose}
-      initial={{ kind: 'deposit', amount: '', currency: cur, method: s.list('finance.payment_methods', ['cash'])[0] ?? 'cash', reference: '', note: '', receipt: null as UploadedFile | null }}
+      validate={() => (boxes.data ? null : 'تعذّر تحميل الصناديق. أغلق النافذة وأعد فتح الصفحة.')}
+      initial={{ box: boxes.data?.find((b) => b.mine)?.id ?? (boxes.data?.length === 1 ? boxes.data[0].id : ''), kind: 'deposit', amount: '', currency: cur, method: s.list('finance.payment_methods', ['cash'])[0] ?? 'cash', reference: '', note: '', receipt: null as UploadedFile | null }}
       fields={fields}
       onSubmit={async (v) => {
-        let approved = false; // whoever may approve payments has theirs approved on the spot
+        let approved = false; // the box holder's own entry, or an approver's for money sent to the management
         try {
-          const r = await api.post<{ status: string }>('/payments', { orderId, kind: v.kind, amount: normalizeNumberInput(String(v.amount)), currency: v.currency, method: v.method, reference: v.reference || undefined, note: v.note || undefined, receiptAttachmentId: v.receipt?.id }, { idem: key });
+          const r = await api.post<{ status: string }>('/payments', { orderId, cashBoxId: boxOf(v)?.id, kind: v.kind, amount: normalizeNumberInput(String(v.amount)), currency: v.currency, method: v.method, reference: v.reference || undefined, note: v.note || undefined, receiptAttachmentId: v.receipt?.id }, { idem: key });
           approved = r.status === 'approved';
         } catch (e) {
           throw e; // the same key is reused on retry so a double click can never record the payment twice
         }
         setKey(newKey('pay'));
-        toast.ok(approved ? 'سُجّلت الدفعة واعتُمدت' : 'سُجّلت الدفعة وبانتظار الاعتماد');
+        const box = boxOf(v);
+        toast.ok(approved ? 'سُجّلت الدفعة واعتُمدت' : box ? `سُجّلت الدفعة، وبانتظار تأكيد ${box.holderName}` : 'سُجّلت الدفعة وبانتظار الاعتماد');
         after();
       }}
     >
       {(v, set) => (
         <div style={{ marginTop: '.8rem' }}>
-          <AttachmentField label="إيصال الدفعة أو صورة الحوالة" kind="receipt" camera value={v.receipt} onChange={(f) => set({ receipt: f })} hint="صورة أو PDF يراه المحاسب عند الاعتماد." />
+          <AttachmentField label="إيصال الدفعة أو صورة الحوالة" kind="receipt" camera value={v.receipt} onChange={(f) => set({ receipt: f })} hint="صورة أو PDF يراه من يؤكّد استلام المبلغ." />
+          <p className="small muted" style={{ marginTop: '.6rem' }}>
+            {boxOf(v) && !boxOf(v)!.mine
+              ? `يصل طلب التأكيد إلى ${boxOf(v)!.holderName}: لا تُحتسب الدفعة قبل أن يؤكّد استلام المبلغ.`
+              : boxOf(v) ? 'يدخل المبلغ رصيد صندوقك فوراً.' : s.can('payments.approve') ? '' : 'تنتظر الدفعة اعتماد الإدارة أو المحاسب قبل أن تُحتسب.'}
+          </p>
         </div>
       )}
     </FormModal>

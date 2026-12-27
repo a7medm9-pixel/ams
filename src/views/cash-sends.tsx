@@ -11,6 +11,7 @@ import type { Tone } from '@/ui/labels';
 import { useConfirm } from '@/ui/modal';
 import { useSession } from '@/ui/session';
 import { useToast } from '@/ui/toast';
+import { needsEye, useBoxPayments } from './box-payments';
 
 export interface CashSend {
   id: string; ref: string; boxId: string; boxName: string; holderId: string; holderName: string; amount: string; currency: string; method: string | null; note: string | null;
@@ -40,9 +41,12 @@ export function useOpenSends(boxId?: string) {
   return st;
 }
 
+/** Money waiting for an answer: sent by the management, or paid by customers into the box. */
 export function SendsBadge() {
-  const n = useOpenSends().data?.length ?? 0;
-  return n ? <span className="badge-count alert-c" aria-label={`${n} مبلغ مرسل لم يؤكَّد استلامه`}>{n}</span> : null;
+  const sends = useOpenSends().data?.length ?? 0;
+  const payments = useBoxPayments().data?.filter(needsEye).length ?? 0;
+  const n = sends + payments;
+  return n ? <span className="badge-count alert-c" aria-label={`${n} مبلغ لم يؤكَّد استلامه`}>{n}</span> : null;
 }
 
 /**

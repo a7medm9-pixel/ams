@@ -182,8 +182,12 @@
 |---|---|---|---|---|
 | GET | `/api/v1/payments` | دفعات العملاء (الحالة/النوع/الطريقة/التاريخ) | staff | `payments.view` |
 | POST | `/api/v1/payments` | تسجيل دفعة عميل (تُقفل عملتها وسعر صرفها وقت التسجيل؛ التكرار محمي بمفتاح) | staff | `payments.record` |
+| GET | `/api/v1/payments/boxes` | الصناديق التي قد تصل إليها دفعة الزبون (الاسم وحامل الصندوق فقط، دون أرصدة) | staff | `payments.record` |
+| GET | `/api/v1/box-payments` | دفعات زبائن تنتظر تأكيد حامل الصندوق (حامل الصندوق يرى صندوقه فقط) | staff | `cashbox.use` `cashbox.manage` |
+| POST | `/api/v1/box-payments/:id/confirm` | حامل الصندوق يؤكّد استلام الدفعة: تُعتمد وتدخل رصيد الصندوق (مرة واحدة) | staff | `cashbox.use` `cashbox.manage` |
+| POST | `/api/v1/box-payments/:id/missing` | حامل الصندوق يبلّغ أن الدفعة لم تصل أو وصل مبلغ مختلف (تبقى معلّقة) | staff | `cashbox.use` `cashbox.manage` |
 | POST | `/api/v1/payments/:id/approve` | اعتماد دفعة (فصل المهام: لا يعتمد من سجّلها) | staff | `payments.approve` |
-| POST | `/api/v1/payments/:id/reject` | رفض دفعة بسبب | staff | `payments.approve` |
+| POST | `/api/v1/payments/:id/reject` | رفض دفعة بسبب، أو سحب من سجّلها لها قبل أن يؤكّدها الصندوق | staff | `payments.approve` `payments.record` |
 | POST | `/api/v1/payments/:id/reverse` | عكس دفعة معتمدة بقيد معاكس (لا يُحذف السجل) | staff | `payments.reverse` |
 | GET | `/api/v1/expenses` | المصاريف (مالك واحد لكل مصروف: طلب/شحنة/عام) | staff | `expenses.view` `shipments.expenses` |
 | POST | `/api/v1/expenses` | تسجيل مصروف على مالك واحد فقط — يمنع احتساب المصروف مرتين | staff | `expenses.record` `shipments.expenses` |

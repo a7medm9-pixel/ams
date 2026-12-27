@@ -12,6 +12,7 @@ import { Alert, Badge, Card, Empty, ErrorState, KpiCard, Loading, Money, PageHea
 import { CURRENCY } from '@/ui/labels';
 import { Modal, useConfirm } from '@/ui/modal';
 import { useSession } from '@/ui/session';
+import { BoxPaymentsBanner } from './box-payments';
 import { CashSendsBanner, CashSendsHistory, SendCashDialog } from './cash-sends';
 
 interface Balance { currency: string; balance: string }
@@ -28,6 +29,7 @@ interface Detail { box: Omit<BoxRow, 'openingDone' | 'balances' | 'lastClosing' 
 interface Preview {
   expected: Balance[]; since: string | null;
   unconfirmedSends: { currency: string; amount: string }[];
+  waitingPayments: { currency: string; amount: string }[];
   activity: Record<'collections' | 'expenses' | 'toOwner' | 'deposits' | 'transfersIn' | 'transfersOut' | 'exchangedIn' | 'exchangedOut', { currency: string; amount: string }[]>;
 }
 interface ClosingRow { id: string; ref: string; closed_at: string; lines: ClosingLine[]; note: string | null; closed_by_name: string | null }
@@ -129,6 +131,7 @@ function BoxPanel({ box, manager, onChanged, onEdit }: { box: BoxRow; manager: b
   return (
     <>
       <CashSendsBanner boxId={box.id} onChanged={refresh} />
+      <BoxPaymentsBanner boxId={box.id} onChanged={refresh} />
       <Card
         title={
           <span className="row-nowrap" style={{ gap: '.5rem', flexWrap: 'wrap' }}>
@@ -331,6 +334,11 @@ function CloseDialog({ box, onClose, onDone }: { box: BoxRow; onClose: () => voi
           {(pv.data?.unconfirmedSends.length ?? 0) > 0 && (
             <Alert tone="warn">
               أرسلت الإدارة <strong>{pv.data!.unconfirmedSends.map((x) => fmtMoney(x.amount, x.currency)).join(' + ')}</strong> ولم يتأكّد استلامها، فهي ليست ضمن المتوقع. إذا كان المبلغ موجوداً في الصندوق فعلاً، أغلق هذه النافذة وأكّد استلامه أولاً، حتى لا يظهر كزيادة ويُحسب مرتين.
+            </Alert>
+          )}
+          {(pv.data?.waitingPayments.length ?? 0) > 0 && (
+            <Alert tone="warn">
+              دفعات من الزبائن بقيمة <strong>{pv.data!.waitingPayments.map((x) => fmtMoney(x.amount, x.currency)).join(' + ')}</strong> لم يتأكّد استلامها، فهي ليست ضمن المتوقع. إذا كان المبلغ موجوداً في الصندوق فعلاً، أغلق هذه النافذة وأكّد استلامه أولاً، حتى لا يظهر كزيادة ويُحسب مرتين.
             </Alert>
           )}
           {act && (

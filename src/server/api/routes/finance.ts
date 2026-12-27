@@ -7,6 +7,7 @@ import {
   adjustExpense, approveExpense, listExpenseCategories, listExpenses, recordExpense, saveExpenseCategory, updatePendingExpense, voidExpense,
 } from '../../finance/expenses';
 import { currentRates, listFxRates, setFxRate } from '../../finance/fx';
+import { confirmBoxPayment, listBoxPayments, paymentBoxes, reportBoxPaymentMissing } from '../../finance/box-payments';
 import { approvePayment, listPayments, recordPayment, rejectPayment, reversePayment } from '../../finance/payments';
 import { courierBalances, createSettlement, getSettlement, listSettlements, openCollections, voidSettlement } from '../../finance/settlements';
 import { reader } from '../../ctx';
@@ -37,11 +38,27 @@ export const financeRoutes: AnyRoute[] = [
     handler: async ({ ctx, input }) => recordPayment(ctx, input),
   }),
   route({
+    method: 'GET', path: '/payments/boxes', tag: 'finance', summary: 'الصناديق التي قد تصل إليها دفعة الزبون (الاسم وحامل الصندوق فقط، دون أرصدة)', auth: 'staff', perm: ['payments.record'],
+    input: query({}), handler: async ({ ctx }) => paymentBoxes(ctx),
+  }),
+  route({
+    method: 'GET', path: '/box-payments', tag: 'finance', summary: 'دفعات زبائن تنتظر تأكيد حامل الصندوق (حامل الصندوق يرى صندوقه فقط)', auth: 'staff', perm: ['cashbox.use', 'cashbox.manage'],
+    input: query({ boxId: id.optional() }), handler: async ({ ctx, input }) => listBoxPayments(ctx, input),
+  }),
+  route({
+    method: 'POST', path: '/box-payments/:id/confirm', tag: 'finance', summary: 'حامل الصندوق يؤكّد استلام الدفعة: تُعتمد وتدخل رصيد الصندوق (مرة واحدة)', auth: 'staff', perm: ['cashbox.use', 'cashbox.manage'],
+    input: body({ id }), handler: async ({ ctx, input }) => confirmBoxPayment(ctx, input.id),
+  }),
+  route({
+    method: 'POST', path: '/box-payments/:id/missing', tag: 'finance', summary: 'حامل الصندوق يبلّغ أن الدفعة لم تصل أو وصل مبلغ مختلف (تبقى معلّقة)', auth: 'staff', perm: ['cashbox.use', 'cashbox.manage'],
+    input: body({ id, note: reason }), handler: async ({ ctx, input }) => reportBoxPaymentMissing(ctx, input.id, input.note),
+  }),
+  route({
     method: 'POST', path: '/payments/:id/approve', tag: 'finance', summary: 'اعتماد دفعة (فصل المهام: لا يعتمد من سجّلها)', auth: 'staff', perm: ['payments.approve'],
     input: body({ id }), handler: async ({ ctx, input }) => approvePayment(ctx, input.id),
   }),
   route({
-    method: 'POST', path: '/payments/:id/reject', tag: 'finance', summary: 'رفض دفعة بسبب', auth: 'staff', perm: ['payments.approve'],
+    method: 'POST', path: '/payments/:id/reject', tag: 'finance', summary: 'رفض دفعة بسبب، أو سحب من سجّلها لها قبل أن يؤكّدها الصندوق', auth: 'staff', perm: ['payments.approve', 'payments.record'],
     input: body({ id, reason }), handler: async ({ ctx, input }) => rejectPayment(ctx, input.id, input.reason),
   }),
   route({

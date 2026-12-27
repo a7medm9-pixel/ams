@@ -145,10 +145,24 @@ const RULES: Record<string, RuleEval> = {
     (
       await q.query<any>(
         `SELECT p.id, o.id AS order_id, o.ref FROM payments p JOIN orders o ON o.id = p.order_id
-          WHERE p.status = 'pending' AND p.kind <> 'delivery_collection' AND p.created_at < $1`,
+          WHERE p.status = 'pending' AND p.kind <> 'delivery_collection' AND p.confirm_box_id IS NULL AND p.created_at < $1`,
         [ago(now, num(p.hours, 24), 'h')],
       )
     ).rows.map((r) => ({ entity: r.id, title: `دفعة بانتظار الاعتماد على الطلب ${r.ref}`, orderId: r.order_id })),
+
+  // the holder of the box is reminded to answer; once they say it did not arrive, it goes back to whoever recorded it
+  box_payment_unconfirmed: async (q, p, now) =>
+    (
+      await q.query<any>(
+        `SELECT p.id, p.order_id, o.ref, o.customer_id, trim_scale(p.amount)::text AS amount, p.currency, p.box_problem_note, p.created_by, b.holder_id, h.full_name AS holder
+           FROM payments p JOIN orders o ON o.id = p.order_id JOIN cash_boxes b ON b.id = p.confirm_box_id LEFT JOIN users h ON h.id = b.holder_id
+          WHERE p.status = 'pending' AND (p.box_problem_at IS NOT NULL OR p.created_at < $1)`,
+        [ago(now, num(p.hours, 24), 'h')],
+      )
+    ).rows.map((r) =>
+      r.box_problem_note
+        ? { entity: `${r.id}:problem`, assigneeId: r.created_by, title: `${r.holder ?? 'حامل الصندوق'} لم يؤكّد استلام دفعة الطلب ${r.ref} (${r.amount} ${r.currency})`, description: r.box_problem_note, orderId: r.order_id, customerId: r.customer_id }
+        : { entity: `${r.id}:pending`, assigneeId: r.holder_id, title: `هل وصلتك دفعة الطلب ${r.ref} (${r.amount} ${r.currency})؟`, description: 'افتح «الصندوق» واضغط «استلمت المبلغ» أو «لم أستلمه».' }),
 
   courier_unsettled: async (q, p, now) =>
     (
