@@ -90,7 +90,7 @@ export function OrdersListView() {
         filters={filters}
         fixedQuery={{ scope: scope || undefined }}
         defaultSort={{ sort: 'created_at', dir: 'desc' }}
-        search="ابحث برقم الطلب أو اسم العميل أو هاتفه"
+        search="ابحث برقم الطلب أو اسم العميل أو هاتفه أو القطعة"
         exportDataset="orders"
         emptyTitle="لا توجد طلبات"
         emptyHint={s.can('orders.create') ? 'ابدأ بإنشاء أول طلب.' : undefined}

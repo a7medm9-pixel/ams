@@ -1,7 +1,7 @@
 'use client';
 import { useMemo, useState } from 'react';
 import { api } from '@/ui/api';
-import { EntityPicker, type Picked } from '@/ui/entity-picker';
+import { ShipmentPicker, type Picked } from '@/ui/entity-picker';
 import { Checkbox, Field, FormModal, Select, TextInput, type FieldDef } from '@/ui/forms';
 import { fmtDateTime, fmtNum, timeAgo } from '@/ui/format';
 import { useApi, useUrlParams } from '@/ui/hooks';
@@ -616,15 +616,12 @@ function ScopePane({ d, onSaved }: { d: UserDetail; onSaved: () => void }) {
           {ssel.length === 0 && <span className="muted small">لا توجد شحنات محددة — النطاق مفتوح.</span>}
         </div>
         <div style={{ maxWidth: 420 }}>
-          <EntityPicker
-            endpoint="/shipments"
+          <ShipmentPicker
             value={pick}
             onChange={(v) => {
               if (v && !ssel.includes(v.id)) setSsel([...ssel, v.id]);
               setPick(null);
             }}
-            map={(r) => ({ id: r.id, ref: r.ref, sub: null })}
-            placeholder="ابحث برقم الشحنة لإضافتها (حرفان على الأقل)"
             label="إضافة شحنة"
           />
         </div>

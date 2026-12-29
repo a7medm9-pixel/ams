@@ -3,14 +3,14 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { ApiError, api, newKey } from '@/ui/api';
-import { EntityPicker, type Picked } from '@/ui/entity-picker';
+import { OrderPicker, ShipmentPicker, type Picked } from '@/ui/entity-picker';
 import { FormModal, Select, useMutation, type FieldDef } from '@/ui/forms';
 import { dayToInstant, fmtDate, fmtDateTime, fmtNum, fmtQty, normalizeNumberInput } from '@/ui/format';
 import { useApi, useDisclosure } from '@/ui/hooks';
 import { Icon } from '@/ui/icons';
 import { AttachmentField, AttachmentLink, type UploadedFile } from '@/ui/attachments';
 import { ActionButton, Alert, Badge, Card, Empty, ErrorState, KpiCard, Loading, MenuButton, Money, PageHead, Ref, StatusBadge, Tabs } from '@/ui/kit';
-import { EXPENSE_STATUS, OWNER_TYPE, PAYMENT_KIND, PAYMENT_METHOD, countryName, label, optionsOf, optionsOfL } from '@/ui/labels';
+import { EXPENSE_STATUS, OWNER_TYPE, PAYMENT_KIND, PAYMENT_METHOD, label, optionsOf, optionsOfL } from '@/ui/labels';
 import { useConfirm } from '@/ui/modal';
 import { useSession } from '@/ui/session';
 import { DataTable, type Col, type FilterDef, type Paged } from '@/ui/table';
@@ -385,7 +385,6 @@ function NewExpenseDialog({ cats, onClose, onDone }: { cats: Cat[]; onClose: () 
   const s = useSession();
   const toast = useToast();
   const currencies = s.list('finance.currencies', ['USD']);
-  const shipments = useApi<Paged<{ id: string; ref: string; origin_country: string; destination_country: string; status: string; financial_status: string }>>('/shipments', { pageSize: 100 });
   const [idem] = useState(() => newKey('exp'));
   // a user with only `shipments.expenses` (not `expenses.record`) may record shipment-owned expenses and nothing else
   const fullAccess = s.can('expenses.record');
@@ -395,7 +394,6 @@ function NewExpenseDialog({ cats, onClose, onDone }: { cats: Cat[]; onClose: () 
     { value: 'shipment', label: 'شحنة (مشترك بين طلباتها — لا يُوزَّع)' },
     { value: 'order', label: 'طلب بعينه' },
   ].filter((o) => fullAccess || o.value === 'shipment');
-  const openShipments = (shipments.data?.rows ?? []).filter((x) => x.financial_status !== 'closed' && x.status !== 'cancelled');
   const fields: FieldDef[] = [
     { name: 'categoryId', label: 'الفئة', type: 'select', required: true, options: cats.filter((c) => c.is_active).map((c) => ({ value: c.id, label: c.name_ar })) },
     { name: 'amount', label: 'المبلغ', type: 'money', currencyName: 'currency', currencies, required: true },
@@ -404,10 +402,6 @@ function NewExpenseDialog({ cats, onClose, onDone }: { cats: Cat[]; onClose: () 
     { name: 'method', label: 'طريقة الدفع', type: 'select', options: optionsOf(PAYMENT_METHOD) },
     { name: 'description', label: 'الوصف', type: 'textarea', span: 2, maxLength: 1000 },
     { name: 'ownerType', label: 'يخص', type: 'select', required: true, span: 2, options: ownerOptions },
-    {
-      name: 'shipmentId', label: 'الشحنة', type: 'select', required: true, span: 2, when: (v) => v.ownerType === 'shipment', hint: 'الشحنات المغلقة مالياً أو الملغاة لا تظهر هنا',
-      options: openShipments.map((x) => ({ value: x.id, label: `${x.ref} — ${countryName(x.origin_country)} ← ${countryName(x.destination_country)}` })),
-    },
   ];
   return (
     <FormModal
@@ -415,15 +409,15 @@ function NewExpenseDialog({ cats, onClose, onDone }: { cats: Cat[]; onClose: () 
       title="تسجيل مصروف"
       description="اختر مالكاً واحداً للمصروف. المصروف الذي تسجّله قد يحتاج اعتماد المحاسب قبل أن يدخل في الأرباح."
       fields={fields}
-      initial={{ categoryId: '', amount: '', currency: 'USD', expenseDate: '', paidTo: '', method: '', description: '', ownerType: fullAccess ? 'general' : 'shipment', shipmentId: '', orderPick: null as Picked | null, receipt: null as UploadedFile | null }}
-      validate={(v) => (v.ownerType === 'order' && !v.orderPick ? 'اختر الطلب الذي يخصّه المصروف' : null)}
+      initial={{ categoryId: '', amount: '', currency: 'USD', expenseDate: '', paidTo: '', method: '', description: '', ownerType: fullAccess ? 'general' : 'shipment', orderPick: null as Picked | null, shipmentPick: null as Picked | null, receipt: null as UploadedFile | null }}
+      validate={(v) => (v.ownerType === 'order' && !v.orderPick ? 'اختر الطلب الذي يخصّه المصروف' : v.ownerType === 'shipment' && !v.shipmentPick ? 'اختر الشحنة التي يخصّها المصروف' : null)}
       onClose={onClose}
       submitLabel="تسجيل المصروف"
       onSubmit={async (v) => {
         const r = await api.post<{ id: string; status?: string }>(
           '/expenses',
           {
-            categoryId: v.categoryId, ownerType: v.ownerType, orderId: v.ownerType === 'order' ? (v.orderPick as Picked).id : null, shipmentId: v.ownerType === 'shipment' ? v.shipmentId : null,
+            categoryId: v.categoryId, ownerType: v.ownerType, orderId: v.ownerType === 'order' ? (v.orderPick as Picked).id : null, shipmentId: v.ownerType === 'shipment' ? (v.shipmentPick as Picked).id : null,
             amount: normalizeNumberInput(String(v.amount)), currency: v.currency, expenseDate: dayToInstant(v.expenseDate) ?? undefined, paidTo: v.paidTo || null, method: v.method || null, description: v.description || null, receiptAttachmentId: (v.receipt as UploadedFile | null)?.id ?? null,
           },
           { idem },
@@ -434,6 +428,19 @@ function NewExpenseDialog({ cats, onClose, onDone }: { cats: Cat[]; onClose: () 
     >
       {(v, set) => (
         <div className="stack-sm" style={{ marginTop: '.8rem' }}>
+          {v.ownerType === 'order' && (
+            <div className="field">
+              <span className="label">الطلب <span className="req">*</span></span>
+              <OrderPicker value={v.orderPick as Picked | null} onChange={(x) => set({ orderPick: x })} />
+            </div>
+          )}
+          {v.ownerType === 'shipment' && (
+            <div className="field">
+              <span className="label">الشحنة <span className="req">*</span></span>
+              <ShipmentPicker costable value={v.shipmentPick as Picked | null} onChange={(x) => set({ shipmentPick: x })} />
+              <span className="hint">الشحنات المغلقة مالياً أو الملغاة لا تظهر هنا</span>
+            </div>
+          )}
           {v.categoryId && suggestion(v.categoryId) && suggestion(v.categoryId) !== v.ownerType && (
             <div className="faint" style={{ fontSize: '.8rem' }}>
               المالك المعتاد لهذه الفئة: <strong>{label(OWNER_TYPE, suggestion(v.categoryId))}</strong>
@@ -443,12 +450,6 @@ function NewExpenseDialog({ cats, onClose, onDone }: { cats: Cat[]; onClose: () 
             </div>
           )}
           <AttachmentField label="الفاتورة أو الإيصال" kind="invoice" value={v.receipt as UploadedFile | null} onChange={(x) => set({ receipt: x })} camera optional hint="صورة أو PDF حتى 10 ميجابايت" />
-          {v.ownerType === 'order' && (
-            <div className="field">
-              <label>الطلب <span className="req">*</span></label>
-              <EntityPicker endpoint="/orders" value={v.orderPick as Picked | null} onChange={(x) => set({ orderPick: x })} map={(r) => ({ id: r.id, ref: r.ref, sub: r.customer?.fullName ?? r.customer?.full_name ?? null })} placeholder="ابحث برقم الطلب أو اسم العميل (حرفان على الأقل)" label="بحث عن طلب" />
-            </div>
-          )}
         </div>
       )}
     </FormModal>

@@ -130,7 +130,7 @@ export function ShipmentsListView() {
         filters={filters}
         fixedQuery={{ scope: u.get('scope') === 'open' ? 'open' : undefined }}
         defaultSort={{ sort: 'eta', dir: 'desc' }}
-        search="ابحث برقم الشحنة أو الناقل"
+        search="ابحث برقم الشحنة أو الناقل أو اسم عميل فيها"
         exportDataset="shipments"
         selection={canManage ? { selected: sel, onChange: setSel } : undefined}
         refreshKey={refreshKey}
@@ -567,7 +567,7 @@ function ExpenseDialog({ shipment, orders, onClose, onDone }: { shipment: any; o
     ...(canOrderOwner
       ? ([
           { name: 'ownerType', label: 'يخص', type: 'select', required: true, options: [{ value: 'shipment', label: shipment.cost_method === 'individual' ? 'الشحنة (تخص طلبها وحده)' : 'الشحنة كاملة (مشترك — لا يُوزَّع على الطلبات)' }, { value: 'order', label: 'طلب بعينه داخل الشحنة (مصروف فردي)' }] },
-          { name: 'orderId', label: 'الطلب', type: 'select', required: true, options: orders.map((o) => ({ value: o.id, label: o.ref })), when: (v) => v.ownerType === 'order' },
+          { name: 'orderId', label: 'الطلب', type: 'select', required: true, options: orders.map((o) => ({ value: o.id, label: `${o.customer_name} — ${o.ref}` })), when: (v) => v.ownerType === 'order' },
         ] as FieldDef[])
       : []),
     { name: 'expenseDate', label: 'تاريخ المصروف', type: 'date' },

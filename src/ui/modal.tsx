@@ -20,6 +20,8 @@ export function Modal({ open, onClose, title, children, footer, size = 'md', per
     const first = el?.querySelector<HTMLElement>('[data-autofocus], input:not([type=hidden]), select, textarea') ?? el?.querySelector<HTMLElement>(FOCUSABLE);
     (first ?? el)?.focus();
     const onKey = (e: KeyboardEvent) => {
+      // a list opened inside the dialog closes itself first
+      if (e.key === 'Escape' && (e.target as HTMLElement | null)?.closest?.('[data-own-escape]')) return;
       if (e.key === 'Escape' && !persistent) {
         e.stopPropagation();
         onClose();

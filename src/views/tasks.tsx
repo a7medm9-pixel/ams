@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { api, newKey } from '@/ui/api';
-import { EntityPicker, type Picked } from '@/ui/entity-picker';
+import { OrderPicker, type Picked } from '@/ui/entity-picker';
 import { FormModal, Field, useMutation, type FieldDef } from '@/ui/forms';
 import { dayToInstant, fmtDate, fmtDateTime, fmtNum, timeAgo, todayStr } from '@/ui/format';
 import { useApi, useDisclosure, useUrlParams } from '@/ui/hooks';
@@ -434,14 +434,7 @@ function NewTaskDialog({ open, onClose, onCreated }: { open: boolean; onClose: (
       {() => (
         <div style={{ marginTop: '.9rem' }}>
           <Field label="ربط بطلب (اختياري)" hint="تظهر المهمة مع رابط الطلب لمن تُسند إليه">
-            <EntityPicker
-              endpoint="/orders"
-              value={order}
-              onChange={setOrder}
-              map={(o) => ({ id: o.id, ref: o.ref, sub: o.customer_name ?? null })}
-              placeholder="ابحث برقم الطلب أو اسم العميل (حرفان على الأقل)"
-              label="الطلب"
-            />
+            <OrderPicker value={order} onChange={setOrder} />
           </Field>
         </div>
       )}

@@ -29,7 +29,7 @@ export const shipmentRoutes: AnyRoute[] = [
     method: 'GET', path: '/shipments', tag: 'shipments', summary: 'الشحنات (فلاتر الحالة/المالية/طريقة التكلفة/المنشأ/التاريخ)', auth: 'staff', perm: ['shipments.view', 'shipments.manage'],
     input: query({
       q: str(100).optional(), status: str(40).optional(), financialStatus: str(40).optional(), method: shippingMethod.optional(),
-      costMethod: costMethod.optional(), origin: country.optional(), from: day.optional(), to: day.optional(), scope: z.enum(['open']).optional(), ...pageQuery,
+      costMethod: costMethod.optional(), origin: country.optional(), from: day.optional(), to: day.optional(), scope: z.enum(['open', 'costable']).optional(), ...pageQuery,
     }),
     handler: async ({ ctx, input }) => listShipments(ctx, input),
   }),

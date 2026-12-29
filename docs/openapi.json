@@ -14176,7 +14176,8 @@
             "schema": {
               "type": "string",
               "enum": [
-                "open"
+                "open",
+                "costable"
               ]
             }
           },

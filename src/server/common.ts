@@ -72,6 +72,23 @@ export const paged = <T,>(rows: T[], total: number, p: { page: number; pageSize:
 export const likeEscape = (s: string) => s.replace(/[\\%_]/g, (m) => '\\' + m);
 export const contains = (s: string) => `%${likeEscape(s.trim())}%`;
 
+/**
+ * Arabic is typed in several ways («أحمد» or «احمد», «حقيبة» or «حقيبه»): both sides of a search are brought to one form. Characters without a
+ * counterpart in FOLD_TO (tatweel and the short vowels) are dropped.
+ */
+const FOLD_FROM = 'أإآٱىةؤئ٠١٢٣٤٥٦٧٨٩\u0640\u064B\u064C\u064D\u064E\u064F\u0650\u0651\u0652';
+const FOLD_TO = 'اااايهوي0123456789';
+export const foldSql = (col: string) => `translate(${col}, '${FOLD_FROM}', '${FOLD_TO}')`;
+export const foldText = (s: string) =>
+  [...s]
+    .map((ch) => {
+      const i = FOLD_FROM.indexOf(ch);
+      return i < 0 ? ch : (FOLD_TO[i] ?? '');
+    })
+    .join('');
+/** The words of a search as LIKE patterns, so «سامر حذاء» finds Samer's order that has shoes in it. */
+export const searchWords = (q: string): string[] => foldText(q).trim().split(/\s+/).filter(Boolean).slice(0, 6).map(contains);
+
 /** Whitelisted ORDER BY builder: never interpolate user input. */
 export function orderBy(sort: string | undefined, dir: string | undefined, allowed: Record<string, string>, fallback: string): string {
   const col = (sort && allowed[sort]) || fallback;

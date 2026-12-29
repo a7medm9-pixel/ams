@@ -450,7 +450,16 @@ pre.json { background: #0f1b2b; color: #d7e3f4; padding: .8rem; border-radius: 1
 /* two-column page layouts (main + side column) */
 .grid-2-1 { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 1rem; }
 @media (max-width: 1100px) { .grid-2-1 { grid-template-columns: minmax(0, 1fr); } .grid-2-1 > .sticky-col { position: static !important; } }
-.picked { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .6rem .8rem; border: 1px solid var(--line); border-radius: var(--r); background: var(--bg); }
+.picked { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .6rem .8rem; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
+.pick-trigger { text-align: start; cursor: pointer; color: var(--muted); }
+.pick-panel { scroll-margin-top: 2.2rem; border: 1px solid var(--line-2); border-radius: 10px; background: var(--surface); overflow: hidden; }
+.pick-search { display: flex; align-items: center; gap: .3rem; padding: .5rem; border-bottom: 1px solid var(--line); }
+.pick-search > :first-child { flex: 1 1 auto; min-width: 0; }
+.pick-list { height: min(46vh, 340px); overflow: auto; overscroll-behavior: contain; padding: .3rem; }
+.pick-row { display: flex; flex-direction: column; align-items: stretch; gap: .15rem; width: 100%; padding: .6rem .7rem; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--text); font: inherit; text-align: start; cursor: pointer; }
+.pick-row:hover, .pick-row.on { background: var(--gold-soft); }
+.pick-top { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.pick-note { margin: 0; padding: .7rem; color: var(--muted); font-size: .88rem; }
 .link-btn { background: none; border: 0; padding: 0; color: var(--blue); cursor: pointer; font: inherit; text-decoration: underline; }
 .stack-xs { display: flex; flex-direction: column; gap: .2rem; }
 .grow { flex: 1 1 auto; min-width: 0; }

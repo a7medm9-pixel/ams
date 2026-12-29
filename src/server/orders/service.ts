@@ -3,7 +3,7 @@ import { D, round, type Dec } from '@/lib/money';
 import { requiredAction, type OrderStatus } from '@/lib/order-status';
 import { deriveTrackingToken, formatTrackingToken, trackingTokenHash } from '../crypto';
 import { assertCan, audit, can, inTx, reader, type Ctx } from '../ctx';
-import { bump, contains, fxAt, lockRow, nextRef, orderBy, pageOf, paged, requireFx, Where, type PageInput } from '../common';
+import { bump, foldSql, fxAt, lockRow, nextRef, orderBy, pageOf, paged, requireFx, searchWords, Where, type PageInput } from '../common';
 import { config } from '../env';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../errors';
 import { commissionBase, flatRate, policyOfMonthOf } from '../finance/commissions';
@@ -256,8 +256,12 @@ export async function listOrders(ctx: Ctx, f: OrderFilters = {}) {
   scopeOrders(ctx, w);
   if (!f.includeDrafts) w.add('NOT o.is_draft');
   if (f.q?.trim()) {
-    const t = contains(f.q);
-    w.add(`(o.ref ILIKE ${w.p(t)} OR c.full_name ILIKE ${w.p(t)} OR o.legacy_ref ILIKE ${w.p(t)} OR c.phone LIKE ${w.p(phoneSearchPattern(f.q) ?? '%__none__%')})`);
+    // every word must be found somewhere in the order: its number, the customer, or what was ordered
+    const words = searchWords(f.q).map((t) => {
+      const p = w.p(t);
+      return `(o.ref ILIKE ${p} OR ${foldSql('c.full_name')} ILIKE ${p} OR o.legacy_ref ILIKE ${p} OR EXISTS (SELECT 1 FROM order_items si WHERE si.order_id = o.id AND ${foldSql('si.name')} ILIKE ${p}))`;
+    });
+    w.add(`((${words.join(' AND ') || 'TRUE'}) OR c.phone LIKE ${w.p(phoneSearchPattern(f.q) ?? '%__none__%')})`);
   }
   if (f.status) w.add('o.derived_status = ?', f.status);
   if (f.paymentStatus) w.add('o.payment_status = ?', f.paymentStatus);
@@ -275,15 +279,19 @@ export async function listOrders(ctx: Ctx, f: OrderFilters = {}) {
   const q = reader(ctx);
   const total = (await q.query<{ n: number }>(`SELECT count(*)::int AS n FROM orders o JOIN customers c ON c.id = o.customer_id ${w.sql}`, w.params)).rows[0].n;
   const order = orderBy(f.sort, f.dir, { created: 'o.created_at', ref: 'o.ref', status: 'o.derived_status', customer: 'c.full_name', updated: 'o.status_updated_at', expected: 'o.expected_at' }, 'o.created_at');
+  // what was ordered, for whoever picks an order from a list: the items that match the search come first
+  const hit = w.params.length + 1;
   const rows = (
     await q.query<any>(
       `SELECT o.id, o.ref, o.is_draft, o.derived_status, o.status_parts, o.payment_status, o.dispute_status, o.service_type, o.currency, o.purchase_country,
               o.shipping_method, o.is_paused, o.created_at, o.expected_at, o.sales_id, o.version, c.id AS customer_id, c.full_name AS customer_name,
               c.phone AS customer_phone, u.full_name AS sales_name,
-              EXISTS (SELECT 1 FROM exceptions e WHERE e.order_id = o.id AND e.status = 'open') AS has_open_exception
+              EXISTS (SELECT 1 FROM exceptions e WHERE e.order_id = o.id AND e.status = 'open') AS has_open_exception,
+              ARRAY(SELECT i.name FROM order_items i WHERE i.order_id = o.id ORDER BY (${foldSql('i.name')} ILIKE ANY($${hit}::text[])) DESC, i.position, i.id LIMIT 3) AS item_names,
+              (SELECT count(*)::int FROM order_items i WHERE i.order_id = o.id) AS items_count
          FROM orders o JOIN customers c ON c.id = o.customer_id LEFT JOIN users u ON u.id = o.sales_id
          ${w.sql} ORDER BY ${order}, o.id LIMIT ${pg.limit} OFFSET ${pg.offset}`,
-      w.params,
+      [...w.params, searchWords(f.q ?? '')],
     )
   ).rows;
   const prices = can(a, 'orders.view_prices');
@@ -298,6 +306,7 @@ export async function listOrders(ctx: Ctx, f: OrderFilters = {}) {
         serviceType: r.service_type, currency: r.currency, purchaseCountry: r.purchase_country, shippingMethod: r.shipping_method, paused: r.is_paused,
         createdAt: r.created_at, expectedAt: r.expected_at, salesId: r.sales_id, salesName: r.sales_name, version: r.version,
         customer: { id: r.customer_id, name: r.customer_name, phone: can(a, 'customers.view') ? r.customer_phone : null },
+        itemNames: r.item_names, itemsCount: r.items_count,
         netValue: f2 ? dec(f2.netValueCcy) : null,
         paid: f2 ? dec(f2.paidApprovedCcy) : null,
         remaining: f2 ? dec(f2.balance.remaining) : null,

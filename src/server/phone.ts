@@ -40,5 +40,7 @@ export function phoneSearchPattern(raw: string): string | null {
   const digits = cleanPhoneInput(raw).replace(/\D/g, '');
   if (digits.length < 3) return null;
   const local = digits.replace(/^(00)?963/, '').replace(/^0+/, '');
-  return `%${local || digits}%`;
+  // «00034» is an order number: without its zeros it would match any phone that has a 34 in it
+  if (local.length < 3 && !/^0[1-9]\d$/.test(digits)) return null;
+  return `%${local}%`;
 }

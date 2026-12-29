@@ -1,7 +1,7 @@
 import { D, type Dec } from '@/lib/money';
 import { assertCan, audit, can, inTx, reader, type Ctx } from '../ctx';
 import type { Queryable, Tx } from '../db';
-import { contains, isUuid, lockRow, nextRef, orderBy, pageOf, paged, Where, type PageInput } from '../common';
+import { contains, foldSql, isUuid, lockRow, nextRef, orderBy, pageOf, paged, searchWords, Where, type PageInput } from '../common';
 import { AppError, badRequest, conflict, forbidden, notFound, unprocessable } from '../errors';
 import { loadShipmentFinance, type ShipmentFinance } from '../finance/loaders';
 import { refreshOrdersOfItems } from '../orders/status';
@@ -649,7 +649,7 @@ export interface ShipmentFilters extends PageInput {
   from?: string;
   to?: string;
   /** dashboard drill-down: 'open' = draft / confirmed / departed / arrived */
-  scope?: 'open';
+  scope?: 'open' | 'costable';
   sort?: string;
   dir?: string;
 }
@@ -662,6 +662,7 @@ export async function listShipments(ctx: Ctx, f: ShipmentFilters = {}) {
   if (a.shipmentIds.length) w.add('s.id = ANY(?::uuid[])', a.shipmentIds);
   if (f.status) w.add('s.status = ?', f.status);
   if (f.scope === 'open') w.add("s.status IN ('draft','confirmed','departed','arrived')");
+  if (f.scope === 'costable') w.add("s.financial_status <> 'closed' AND s.status <> 'cancelled'"); // an expense can still be recorded on it
   if (f.financialStatus) w.add('s.financial_status = ?', f.financialStatus);
   if (f.method) w.add('s.shipping_method = ?', f.method);
   if (f.costMethod) w.add('s.cost_method = ?', f.costMethod);
@@ -671,20 +672,36 @@ export async function listShipments(ctx: Ctx, f: ShipmentFilters = {}) {
   if (range.hi) w.add('s.created_at < ?', range.hi);
   if (f.q?.trim()) {
     const t = contains(f.q);
-    w.add(`(s.ref ILIKE ${w.p(t)} OR s.carrier ILIKE ${w.p(t)} OR EXISTS (SELECT 1 FROM shipment_packages sp JOIN packages p ON p.id = sp.package_id WHERE sp.shipment_id = s.id AND (p.code ILIKE ${w.p(t)} OR p.supplier_tracking_ref ILIKE ${w.p(t)})))`);
+    // or by what it carries: every word is found in one of its orders (number, customer or item)
+    const words = searchWords(f.q).map((x) => {
+      const p = w.p(x);
+      return `(o.ref ILIKE ${p} OR ${foldSql('c.full_name')} ILIKE ${p} OR ${foldSql('oi.name')} ILIKE ${p})`;
+    });
+    w.add(`(s.ref ILIKE ${w.p(t)} OR s.carrier ILIKE ${w.p(t)} OR EXISTS (SELECT 1 FROM shipment_packages sp JOIN packages p ON p.id = sp.package_id WHERE sp.shipment_id = s.id AND (p.code ILIKE ${w.p(t)} OR p.supplier_tracking_ref ILIKE ${w.p(t)}))
+             OR EXISTS (SELECT 1 FROM shipment_packages sp JOIN package_items pi ON pi.package_id = sp.package_id JOIN order_items oi ON oi.id = pi.order_item_id
+                          JOIN orders o ON o.id = oi.order_id JOIN customers c ON c.id = o.customer_id
+                         WHERE sp.shipment_id = s.id AND ${IN_SHIPMENT} AND ${words.join(' AND ') || 'TRUE'}))`);
   }
   const q = reader(ctx);
   const total = (await q.query<{ n: number }>(`SELECT count(*)::int AS n FROM shipments s ${w.sql}`, w.params)).rows[0].n;
   const order = orderBy(f.sort, f.dir, { created: 's.created_at', ref: 's.ref', status: 's.status', eta: 's.eta_expected', departed: 's.departed_at' }, 's.created_at');
+  // whose goods it carries, for whoever picks a shipment from a list: the orders that match the search come first
+  const hit = w.params.length + 1;
   const rows = (
     await q.query<any>(
       `SELECT s.id, s.ref, s.status, s.financial_status, s.shipping_method, s.cost_method, s.origin_country, s.destination_country, s.carrier, s.requires_customs, s.customs_status,
               s.departed_at, s.eta_expected, s.arrived_at, s.received_at, s.weight_actual_kg::text AS weight_kg, s.cbm::text AS cbm, s.version, s.created_at,
               (SELECT count(*)::int FROM shipment_packages sp WHERE sp.shipment_id = s.id AND ${IN_SHIPMENT}) AS packages,
               (SELECT count(*)::int FROM shipment_packages sp WHERE sp.shipment_id = s.id AND sp.active) AS pending_packages,
-              (SELECT count(DISTINCT oi.order_id)::int FROM shipment_packages sp JOIN package_items pi ON pi.package_id = sp.package_id JOIN order_items oi ON oi.id = pi.order_item_id WHERE sp.shipment_id = s.id AND ${IN_SHIPMENT}) AS orders
+              (SELECT count(DISTINCT oi.order_id)::int FROM shipment_packages sp JOIN package_items pi ON pi.package_id = sp.package_id JOIN order_items oi ON oi.id = pi.order_item_id WHERE sp.shipment_id = s.id AND ${IN_SHIPMENT}) AS orders,
+              ARRAY(SELECT x.label FROM (
+                      SELECT c.full_name || ' (' || o.ref || ')' AS label, o.ref,
+                             bool_or(o.ref ILIKE ANY($${hit}::text[]) OR ${foldSql('c.full_name')} ILIKE ANY($${hit}::text[]) OR ${foldSql('oi.name')} ILIKE ANY($${hit}::text[])) AS found
+                        FROM shipment_packages sp JOIN package_items pi ON pi.package_id = sp.package_id JOIN order_items oi ON oi.id = pi.order_item_id
+                        JOIN orders o ON o.id = oi.order_id JOIN customers c ON c.id = o.customer_id
+                       WHERE sp.shipment_id = s.id AND ${IN_SHIPMENT} GROUP BY o.id, o.ref, c.full_name) x ORDER BY x.found DESC, x.ref LIMIT 3) AS carries
          FROM shipments s ${w.sql} ORDER BY ${order}, s.id LIMIT ${pg.limit} OFFSET ${pg.offset}`,
-      w.params,
+      [...w.params, searchWords(f.q ?? '')],
     )
   ).rows;
   const showFin = can(a, 'shipments.view_finance');
