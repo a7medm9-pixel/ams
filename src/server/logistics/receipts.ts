@@ -108,7 +108,7 @@ export async function expectedItems(ctx: Ctx, f: { q?: string; warehouseId?: str
                         string_agg(DISTINCT p.ref, ', ') AS purchase_refs, string_agg(DISTINCT s.name, ', ') AS supplier_names,
                         string_agg(DISTINCT p.supplier_tracking_ref, ', ') AS tracking_refs, string_agg(DISTINCT p.supplier_order_ref, ', ') AS supplier_order_refs,
                         MIN(p.expected_arrival_at) AS expected_at
-                   FROM purchase_items pi JOIN purchases p ON p.id = pi.purchase_id JOIN suppliers s ON s.id = p.supplier_id
+                   FROM purchase_items pi JOIN purchases p ON p.id = pi.purchase_id LEFT JOIN suppliers s ON s.id = p.supplier_id
                   WHERE NOT pi.cancelled AND p.status IN ('ordered','shipped','partially_received') AND pi.qty > pi.qty_received
                     AND (${wh}::uuid IS NULL OR p.destination_warehouse_id IS NULL OR p.destination_warehouse_id = ${wh}::uuid)
                   GROUP BY pi.order_item_id) b

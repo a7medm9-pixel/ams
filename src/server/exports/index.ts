@@ -481,7 +481,7 @@ export const DATASETS: Dataset[] = [
       const r = await cashFlowReport(ctx, pick(f, this.filterKeys) as ReportInput);
       return {
         title: 'التدفق النقدي',
-        headers: ['الفترة', 'دفعات العملاء', 'تسويات المندوبين', 'إجمالي الوارد', 'دفعات الموردين', 'المصاريف', 'عمولات مدفوعة', 'إجمالي الصادر', 'الصافي'],
+        headers: ['الفترة', 'دفعات العملاء', 'تسويات المندوبين', 'إجمالي الوارد', 'دفعات الموردين والمشتريات', 'المصاريف', 'عمولات مدفوعة', 'إجمالي الصادر', 'الصافي'],
         money: [1, 2, 3, 4, 5, 6, 7, 8],
         rows: r.lines.map((x) => [x.bucket, num(x.customerReceiptsUsd), num(x.courierSettlementsUsd), num(x.inflowUsd), num(x.supplierPaymentsUsd), num(x.expensesUsd), num(x.commissionPayoutsUsd), num(x.outflowUsd), num(x.netUsd)]),
         notes: [

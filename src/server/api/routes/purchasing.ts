@@ -36,7 +36,7 @@ export const purchasingRoutes: AnyRoute[] = [
 
   route({
     method: 'GET', path: '/purchases', tag: 'purchasing', summary: 'قائمة المشتريات', auth: 'staff', perm: ['purchases.view'],
-    input: query({ q: str(100).optional(), status: str(40).optional(), supplierId: id.optional(), from: day.optional(), to: day.optional(), ...pageQuery }),
+    input: query({ q: str(100).optional(), status: str(40).optional(), supplierId: z.union([id, z.literal('none')]).optional(), from: day.optional(), to: day.optional(), ...pageQuery }),
     handler: async ({ ctx, input }) => listPurchases(ctx, input),
   }),
   route({
@@ -44,9 +44,9 @@ export const purchasingRoutes: AnyRoute[] = [
     input: query({ country: country.optional() }), handler: async ({ ctx, input }) => purchaseQueue(ctx, input),
   }),
   route({
-    method: 'POST', path: '/purchases', tag: 'purchasing', summary: 'تسجيل عملية شراء من مورد لبنود طلبات مؤكدة (تُثبَّت عملتها وسعر صرفها)', auth: 'staff', perm: ['purchases.record'], success: 201, idempotent: true,
+    method: 'POST', path: '/purchases', tag: 'purchasing', summary: 'تسجيل عملية شراء لبنود طلبات مؤكدة (تُثبَّت عملتها وسعر صرفها، والمورد اختياري)', auth: 'staff', perm: ['purchases.record'], success: 201, idempotent: true,
     input: body({
-      supplierId: id, currency, fxRate: money.optional(), supplierOrderRef: str(100).nullable().optional(), invoiceNumber: str(100).nullable().optional(),
+      supplierId: id.nullable().optional(), currency, fxRate: money.optional(), supplierOrderRef: str(100).nullable().optional(), invoiceNumber: str(100).nullable().optional(),
       purchaseDate: instant.optional(), expectedArrivalAt: instant.nullable().optional(), supplierTrackingRef: str(120).nullable().optional(),
       destinationWarehouseId: id.nullable().optional(), notes: note.nullable().optional(),
       items: z.array(z.strictObject({ orderItemId: id, qty: z.number().int().min(1), unitCost: money })).min(1).max(200),
@@ -61,7 +61,7 @@ export const purchasingRoutes: AnyRoute[] = [
   route({
     method: 'PATCH', path: '/purchases/:id', tag: 'purchasing', summary: 'تعديل بيانات عملية الشراء غير المالية', auth: 'staff', perm: ['purchases.record'],
     input: body({
-      id, expectedVersion: version.optional(), supplierOrderRef: str(100).nullable().optional(), invoiceNumber: str(100).nullable().optional(),
+      id, expectedVersion: version.optional(), supplierId: id.nullable().optional(), supplierOrderRef: str(100).nullable().optional(), invoiceNumber: str(100).nullable().optional(),
       expectedArrivalAt: instant.nullable().optional(), supplierTrackingRef: str(120).nullable().optional(), notes: note.nullable().optional(),
     }),
     handler: async ({ ctx, input }) => { const { id: pid, expectedVersion, ...patch } = input; return updatePurchase(ctx, pid, patch, expectedVersion); },

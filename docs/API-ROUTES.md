@@ -92,7 +92,7 @@
 | PUT | `/api/v1/suppliers/:id` | تعديل مورد | staff | `suppliers.manage` |
 | GET | `/api/v1/purchases` | قائمة المشتريات | staff | `purchases.view` |
 | GET | `/api/v1/purchases/queue` | قائمة "المطلوب شراؤه": بنود الطلبات المؤكدة التي لم تُشترَ بعد | staff | `purchases.record` |
-| POST | `/api/v1/purchases` | تسجيل عملية شراء من مورد لبنود طلبات مؤكدة (تُثبَّت عملتها وسعر صرفها) | staff | `purchases.record` |
+| POST | `/api/v1/purchases` | تسجيل عملية شراء لبنود طلبات مؤكدة (تُثبَّت عملتها وسعر صرفها، والمورد اختياري) | staff | `purchases.record` |
 | GET | `/api/v1/purchases/:id` | تفاصيل عملية شراء | staff | `purchases.view` |
 | PATCH | `/api/v1/purchases/:id` | تعديل بيانات عملية الشراء غير المالية | staff | `purchases.record` |
 | POST | `/api/v1/purchases/:id/ship` | وضع علامة "شُحن من المورد" مع رقم التتبع | staff | `purchases.record` |

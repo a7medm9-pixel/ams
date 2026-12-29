@@ -24,7 +24,7 @@ interface PackageRow {
   order_refs: string | null; units: number; shipment_ref: string | null; shipment_id: string | null; packed_from_stock: boolean;
 }
 interface Expected {
-  purchaseId: string; ref: string; status: string; supplierName: string; supplierTrackingRef: string | null; supplierOrderRef: string | null; expectedArrivalAt: string | null;
+  purchaseId: string; ref: string; status: string; supplierName: string | null; supplierTrackingRef: string | null; supplierOrderRef: string | null; expectedArrivalAt: string | null;
   destinationWarehouseId: string | null; items: { orderItemId: string; name: string; orderRef: string; remaining: number }[];
 }
 
@@ -215,7 +215,7 @@ function ExpectedPicker({ trackingRef, warehouseId, purchaseId, qty, onChange }:
               <input type="radio" name="purchase" checked={x.purchaseId === purchaseId} onChange={() => pick(x)} style={{ marginTop: 6 }} />
               <div className="grow">
                 <div className="row-nowrap" style={{ flexWrap: 'wrap', gap: '.4rem' }}>
-                  <Ref>{x.ref}</Ref> <StatusBadge map={PURCHASE_STATUS} value={x.status} /> <span>{x.supplierName}</span>
+                  <Ref>{x.ref}</Ref> <StatusBadge map={PURCHASE_STATUS} value={x.status} /> {x.supplierName && <span>{x.supplierName}</span>}
                 </div>
                 <div className="small muted">
                   {x.supplierTrackingRef && <code className="ltr">{x.supplierTrackingRef}</code>} {x.expectedArrivalAt && <>· المتوقع {fmtDate(x.expectedArrivalAt)}</>} · {fmtNum(x.items.length)} بند

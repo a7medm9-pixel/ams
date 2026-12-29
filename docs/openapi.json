@@ -7926,8 +7926,16 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string",
-              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                },
+                {
+                  "type": "string",
+                  "const": "none"
+                }
+              ]
             }
           },
           {
@@ -8081,7 +8089,7 @@
         "tags": [
           "purchasing"
         ],
-        "summary": "تسجيل عملية شراء من مورد لبنود طلبات مؤكدة (تُثبَّت عملتها وسعر صرفها)",
+        "summary": "تسجيل عملية شراء لبنود طلبات مؤكدة (تُثبَّت عملتها وسعر صرفها، والمورد اختياري)",
         "operationId": "post_purchases",
         "security": [
           {
@@ -8096,8 +8104,15 @@
                 "type": "object",
                 "properties": {
                   "supplierId": {
-                    "type": "string",
-                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "currency": {
                     "type": "string",
@@ -8235,7 +8250,6 @@
                   }
                 },
                 "required": [
-                  "supplierId",
                   "currency",
                   "items"
                 ],
@@ -8587,6 +8601,17 @@
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 9007199254740991
+                  },
+                  "supplierId": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "supplierOrderRef": {
                     "anyOf": [

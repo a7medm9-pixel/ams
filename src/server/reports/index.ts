@@ -560,7 +560,15 @@ export async function cashFlowReport(ctx: Ctx, input: ReportInput = {}) {
         WHERE st.status = 'posted' AND st.settled_at >= $1 AND st.settled_at < $2 GROUP BY 1`,
       range,
     ),
-    q.query<{ b: string; usd: string }>(`SELECT ${bucket('paid_at')} AS b, SUM(usd_amount * effect_sign)::text AS usd FROM supplier_payments WHERE paid_at >= $1 AND paid_at < $2 GROUP BY 1`, range),
+    // paid to suppliers, plus what was bought with no supplier (paid on the spot, so it is out on the purchase date)
+    q.query<{ b: string; usd: string }>(
+      `SELECT b, SUM(usd)::text AS usd FROM (
+         SELECT ${bucket('paid_at')} AS b, usd_amount * effect_sign AS usd FROM supplier_payments WHERE paid_at >= $1 AND paid_at < $2
+         UNION ALL
+         SELECT ${bucket('p.purchase_date')}, ROUND(pi.qty * pi.unit_cost / p.fx_rate, 2) FROM purchases p JOIN purchase_items pi ON pi.purchase_id = p.id AND NOT pi.cancelled
+          WHERE p.supplier_id IS NULL AND p.status <> 'cancelled' AND p.purchase_date >= $1 AND p.purchase_date < $2) x GROUP BY b`,
+      range,
+    ),
     q.query<{ b: string; usd: string }>(`SELECT ${bucket('expense_date')} AS b, SUM(usd_amount)::text AS usd FROM expenses WHERE status = 'approved' AND expense_date >= $1 AND expense_date < $2 GROUP BY 1`, range),
     q.query<{ b: string; usd: string }>(`SELECT ${bucket('paid_at')} AS b, SUM(total_usd)::text AS usd FROM commission_run_employees WHERE paid_at >= $1 AND paid_at < $2 GROUP BY 1`, range),
   ]);
@@ -587,7 +595,7 @@ export async function cashFlowReport(ctx: Ctx, input: ReportInput = {}) {
   return {
     period: { from: p.fromDate, to: p.toDate, timezone: p.tz },
     bucketFormat: fmt,
-    basis: 'تاريخ القبض/الدفع الفعلي: دفعات العملاء المعتمدة، وتسويات المندوبين (تاريخ التسوية وليس تاريخ التسليم)، ودفعات الموردين، والمصاريف المعتمدة، وعمولات مدفوعة.',
+    basis: 'تاريخ القبض/الدفع الفعلي: دفعات العملاء المعتمدة، وتسويات المندوبين (تاريخ التسوية وليس تاريخ التسليم)، ودفعات الموردين والمشتريات بلا مورد (بتاريخ الشراء)، والمصاريف المعتمدة، وعمولات مدفوعة.',
     lines,
     totals: {
       inflowUsd: fixed(T('inflowUsd')), outflowUsd: fixed(T('outflowUsd')), netUsd: fixed(T('netUsd')),

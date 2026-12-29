@@ -1,6 +1,7 @@
 import { D, toUsd } from '@/lib/money';
 import { assertCan, audit, can, inTx, reader, type Ctx } from '../ctx';
 import { bump, contains, lockRow, nextRef, orderBy, pageOf, paged, requireFx, Where, type PageInput } from '../common';
+import type { Queryable } from '../db';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../errors';
 import { withIdempotency } from '../idempotency';
 import { assertConsentToBuy } from '../orders/consent';
@@ -44,7 +45,8 @@ export async function saveSupplier(ctx: Ctx, input: { id?: string; name: string;
 
 // ───────────────────────── purchases ─────────────────────────
 export interface PurchaseInput {
-  supplierId: string;
+  /** null = bought from a site or a shop we keep no account with: paid on the spot, nothing is owed for it */
+  supplierId?: string | null;
   currency: string;
   fxRate?: string | number;
   supplierOrderRef?: string | null;
@@ -58,6 +60,10 @@ export interface PurchaseInput {
   idempotencyKey?: string | null;
 }
 
+async function assertSupplier(q: Queryable, id: string) {
+  if (!(await q.query('SELECT 1 FROM suppliers WHERE id = $1 AND is_active', [id])).rowCount) throw notFound('المورد');
+}
+
 /** Records a purchase against confirmed order lines. The purchase locks its own FX rate; order sell price is never touched. */
 export async function recordPurchase(ctx: Ctx, input: PurchaseInput) {
   assertCan(ctx, 'purchases.record');
@@ -65,7 +71,7 @@ export async function recordPurchase(ctx: Ctx, input: PurchaseInput) {
   return withIdempotency(ctx, { scope: 'purchase.record', key: input.idempotencyKey, payload: { ...input, idempotencyKey: undefined } }, async (tx, c) => {
     const s = await loadSettings(tx);
     if (!s.get<string[]>('finance.currencies').includes(input.currency)) throw badRequest('CURRENCY_DISABLED', `العملة ${input.currency} غير مفعّلة`);
-    if (!(await tx.query('SELECT 1 FROM suppliers WHERE id = $1 AND is_active', [input.supplierId])).rowCount) throw notFound('المورد');
+    if (input.supplierId) await assertSupplier(tx, input.supplierId);
     if (input.fxRate != null && !can(c.actor, 'fx.manage')) throw forbidden('تحديد سعر الصرف يدوياً يتطلب صلاحية إدارة أسعار الصرف');
     const fx = input.fxRate != null ? D(input.fxRate).toString() : await requireFx(tx, input.currency, c.now());
     const date = input.purchaseDate ? new Date(input.purchaseDate) : c.now();
@@ -75,7 +81,7 @@ export async function recordPurchase(ctx: Ctx, input: PurchaseInput) {
         `INSERT INTO purchases(ref, supplier_id, supplier_order_ref, invoice_number, purchase_date, currency, fx_rate, expected_arrival_at, supplier_tracking_ref,
                                destination_warehouse_id, notes, created_by)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
-        [ref, input.supplierId, input.supplierOrderRef ?? null, input.invoiceNumber ?? null, date, input.currency, fx, input.expectedArrivalAt ?? null, input.supplierTrackingRef ?? null,
+        [ref, input.supplierId ?? null, input.supplierOrderRef ?? null, input.invoiceNumber ?? null, date, input.currency, fx, input.expectedArrivalAt ?? null, input.supplierTrackingRef ?? null,
          input.destinationWarehouseId ?? null, input.notes ?? null, c.actor!.id],
       )
     ).rows[0].id;
@@ -127,10 +133,17 @@ export async function setPurchaseStatus(ctx: Ctx, id: string, to: 'shipped', opt
   });
 }
 
-export async function updatePurchase(ctx: Ctx, id: string, patch: { supplierOrderRef?: string | null; invoiceNumber?: string | null; expectedArrivalAt?: Date | string | null; supplierTrackingRef?: string | null; notes?: string | null }, expectedVersion?: number) {
+export async function updatePurchase(ctx: Ctx, id: string, patch: { supplierId?: string | null; supplierOrderRef?: string | null; invoiceNumber?: string | null; expectedArrivalAt?: Date | string | null; supplierTrackingRef?: string | null; notes?: string | null }, expectedVersion?: number) {
   assertCan(ctx, 'purchases.record');
-  return inTx(ctx, async (tx) => {
-    await lockRow(tx, 'purchases', id, expectedVersion);
+  return inTx(ctx, async (tx, c) => {
+    const p = await lockRow(tx, 'purchases', id, expectedVersion);
+    if (patch.supplierId !== undefined && patch.supplierId !== p.supplier_id) {
+      // it decides whom the money is owed to: not once a payment to the present supplier is recorded on this purchase
+      if ((await tx.query('SELECT 1 FROM supplier_payments WHERE purchase_id = $1 LIMIT 1', [id])).rowCount) throw conflict('SUPPLIER_PAID', 'سُجّلت دفعة للمورد على هذه العملية، فلا يمكن تغيير المورد');
+      if (patch.supplierId) await assertSupplier(tx, patch.supplierId);
+      await tx.query('UPDATE purchases SET supplier_id = $2 WHERE id = $1', [id, patch.supplierId]);
+      await audit(c, { action: 'purchase.supplier', entityType: 'purchases', entityId: id, before: { supplierId: p.supplier_id }, after: { supplierId: patch.supplierId } });
+    }
     await tx.query(
       `UPDATE purchases SET supplier_order_ref = CASE WHEN $2::boolean THEN $3 ELSE supplier_order_ref END, invoice_number = CASE WHEN $4::boolean THEN $5 ELSE invoice_number END,
               expected_arrival_at = CASE WHEN $6::boolean THEN $7 ELSE expected_arrival_at END, supplier_tracking_ref = CASE WHEN $8::boolean THEN $9 ELSE supplier_tracking_ref END,
@@ -200,7 +213,8 @@ export async function listPurchases(ctx: Ctx, f: PurchaseFilters = {}) {
   const pg = pageOf(f);
   const w = new Where();
   if (f.status) w.add('p.status = ?', f.status);
-  if (f.supplierId) w.add('p.supplier_id = ?', f.supplierId);
+  if (f.supplierId === 'none') w.add('p.supplier_id IS NULL');
+  else if (f.supplierId) w.add('p.supplier_id = ?', f.supplierId);
   const range = await dayRange(reader(ctx), f.from, f.to);
   if (range.lo) w.add('p.purchase_date >= ?', range.lo);
   if (range.hi) w.add('p.purchase_date < ?', range.hi);
@@ -209,7 +223,7 @@ export async function listPurchases(ctx: Ctx, f: PurchaseFilters = {}) {
     w.add(`(p.ref ILIKE ${w.p(t)} OR p.supplier_order_ref ILIKE ${w.p(t)} OR p.invoice_number ILIKE ${w.p(t)} OR s.name ILIKE ${w.p(t)} OR p.supplier_tracking_ref ILIKE ${w.p(t)})`);
   }
   const q = reader(ctx);
-  const from = 'FROM purchases p JOIN suppliers s ON s.id = p.supplier_id';
+  const from = 'FROM purchases p LEFT JOIN suppliers s ON s.id = p.supplier_id';
   const total = (await q.query<{ n: number }>(`SELECT count(*)::int AS n ${from} ${w.sql}`, w.params)).rows[0].n;
   const order = orderBy(f.sort, f.dir, { date: 'p.purchase_date', ref: 'p.ref', status: 'p.status', expected: 'p.expected_arrival_at' }, 'p.purchase_date');
   const rows = (
@@ -229,7 +243,7 @@ export async function listPurchases(ctx: Ctx, f: PurchaseFilters = {}) {
 export async function getPurchase(ctx: Ctx, id: string) {
   assertCan(ctx, 'purchases.view');
   const q = reader(ctx);
-  const p = (await q.query<any>('SELECT p.*, s.name AS supplier_name FROM purchases p JOIN suppliers s ON s.id = p.supplier_id WHERE p.id = $1', [id])).rows[0];
+  const p = (await q.query<any>('SELECT p.*, s.name AS supplier_name FROM purchases p LEFT JOIN suppliers s ON s.id = p.supplier_id WHERE p.id = $1', [id])).rows[0];
   if (!p) throw notFound('الشراء');
   const items = (
     await q.query<any>(

@@ -520,7 +520,7 @@ function CashflowReport({ q }: { q: Record<string, string> }) {
                 { key: 'cr', header: 'قبض العملاء', align: 'end', hideOnMobile: true, cell: (r) => <Money v={r.customerReceiptsUsd} /> },
                 { key: 'cs', header: 'تسويات المناديب', align: 'end', hideOnMobile: true, cell: (r) => <Money v={r.courierSettlementsUsd} /> },
                 { key: 'in', header: 'الداخل', align: 'end', cell: (r) => <Money v={r.inflowUsd} strong /> },
-                { key: 'sp', header: 'دفعات الموردين', align: 'end', hideOnMobile: true, cell: (r) => <Money v={r.supplierPaymentsUsd} /> },
+                { key: 'sp', header: 'دفعات الموردين والمشتريات', align: 'end', hideOnMobile: true, cell: (r) => <Money v={r.supplierPaymentsUsd} /> },
                 { key: 'ex', header: 'المصاريف', align: 'end', hideOnMobile: true, cell: (r) => <Money v={r.expensesUsd} /> },
                 { key: 'cp', header: 'صرف العمولات', align: 'end', hideOnMobile: true, cell: (r) => <Money v={r.commissionPayoutsUsd} /> },
                 { key: 'out', header: 'الخارج', align: 'end', cell: (r) => <Money v={r.outflowUsd} strong /> },

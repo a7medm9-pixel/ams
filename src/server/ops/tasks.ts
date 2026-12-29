@@ -90,11 +90,11 @@ const RULES: Record<string, RuleEval> = {
   supplier_late: async (q, p, now) =>
     (
       await q.query<any>(
-        `SELECT p.id, p.ref, s.name AS supplier FROM purchases p JOIN suppliers s ON s.id = p.supplier_id
+        `SELECT p.id, p.ref, s.name AS supplier FROM purchases p LEFT JOIN suppliers s ON s.id = p.supplier_id
           WHERE p.status IN ('ordered','shipped','partially_received') AND p.expected_arrival_at IS NOT NULL AND p.expected_arrival_at < $1`,
         [ago(now, num(p.graceDays, 0), 'd')],
       )
-    ).rows.map((r) => ({ entity: r.id, title: `تأخر وصول المشتريات ${r.ref} من ${r.supplier}`, purchaseId: r.id })),
+    ).rows.map((r) => ({ entity: r.id, title: `تأخر وصول المشتريات ${r.ref}${r.supplier ? ` من ${r.supplier}` : ''}`, purchaseId: r.id })),
 
   package_unassigned: async (q, p, now) =>
     (

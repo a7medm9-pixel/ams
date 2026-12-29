@@ -21,7 +21,7 @@ interface QueueRow {
 }
 interface PurchaseRow {
   id: string; ref: string; status: string; currency: string; fx_rate: string; purchase_date: string; expected_arrival_at: string | null; supplier_order_ref: string | null;
-  invoice_number: string | null; supplier_tracking_ref: string | null; version: number; supplier_id: string; supplier_name: string; total_amount: string; qty: number; qty_received: number;
+  invoice_number: string | null; supplier_tracking_ref: string | null; version: number; supplier_id: string | null; supplier_name: string | null; total_amount: string; qty: number; qty_received: number;
 }
 interface Supplier { id: string; name: string; platform: string | null; country: string | null; contact: string | null; website: string | null; notes: string | null; is_active: boolean; purchases_count: number }
 
@@ -149,7 +149,7 @@ function RecordPurchaseDialog({ rows, onClose, onDone }: { rows: QueueRow[]; onC
   const currencies = s.list('finance.currencies', ['USD', 'AED', 'CNY']);
   const [idem] = useState(() => newKey('buy'));
   const fields: FieldDef[] = [
-    { name: 'supplierId', label: 'المورد', type: 'select', required: true, options: sup.options },
+    { name: 'supplierId', label: 'المورد (اختياري)', type: 'select', options: sup.options, hint: 'بلا مورد: تُعد العملية مدفوعة وقت الشراء ولا تدخل في أرصدة الموردين' },
     { name: 'currency', label: 'عملة الشراء', type: 'select', required: true, options: currencies.map((c) => ({ value: c, label: c })) },
     { name: 'fxRate', label: 'سعر الصرف (اختياري)', type: 'number', hint: 'وحدات العملة لكل 1 دولار. اتركه فارغاً لاستخدام آخر سعر مسجّل؛ يُثبَّت وقت الشراء.' },
     { name: 'supplierOrderRef', label: 'رقم طلب المورد', type: 'text', ltr: true },
@@ -186,7 +186,7 @@ function RecordPurchaseDialog({ rows, onClose, onDone }: { rows: QueueRow[]; onC
         await api.post(
           '/purchases',
           {
-            supplierId: v.supplierId, currency: v.currency, fxRate: v.fxRate ? normalizeNumberInput(String(v.fxRate)) : undefined,
+            supplierId: v.supplierId || null, currency: v.currency, fxRate: v.fxRate ? normalizeNumberInput(String(v.fxRate)) : undefined,
             supplierOrderRef: v.supplierOrderRef || null, invoiceNumber: v.invoiceNumber || null, supplierTrackingRef: v.supplierTrackingRef || null,
             expectedArrivalAt: dayToInstant(v.expectedArrivalAt), destinationWarehouseId: v.destinationWarehouseId || null, notes: v.notes || null,
             items: rows.map((r) => ({ orderItemId: r.order_item_id, qty: parseInt(v.qty[r.order_item_id]), unitCost: normalizeNumberInput(String(v.cost[r.order_item_id])) })),
@@ -224,13 +224,13 @@ function PurchasesTab() {
   const [refreshKey, setRefreshKey] = useState(0);
   const filters: FilterDef[] = [
     { type: 'select', name: 'status', label: 'الحالة', all: 'كل الحالات', options: Object.entries(PURCHASE_STATUS).map(([value, v]) => ({ value, label: v.label })) },
-    { type: 'select', name: 'supplierId', label: 'المورد', all: 'كل الموردين', options: sup.options },
+    { type: 'select', name: 'supplierId', label: 'المورد', all: 'كل الموردين', options: [{ value: 'none', label: 'بلا مورد' }, ...sup.options] },
     { type: 'date', name: 'from', label: 'من' },
     { type: 'date', name: 'to', label: 'إلى' },
   ];
   const columns: Col<PurchaseRow>[] = [
     { key: 'ref', header: 'العملية', primary: true, nowrap: true, cell: (r) => <Ref>{r.ref}</Ref> },
-    { key: 'supplier', header: 'المورد', cell: (r) => r.supplier_name },
+    { key: 'supplier', header: 'المورد', cell: (r) => r.supplier_name ?? <span className="faint">بلا مورد</span> },
     { key: 'status', header: 'الحالة', cell: (r) => <StatusBadge map={PURCHASE_STATUS} value={r.status} /> },
     { key: 'total', header: 'الإجمالي', align: 'end', cell: (r) => <Money v={r.total_amount} cur={r.currency} /> },
     { key: 'qty', header: 'المستلم', align: 'end', hideOnMobile: true, cell: (r) => <span className="num">{fmtNum(r.qty_received)} / {fmtNum(r.qty)}</span> },
@@ -267,6 +267,7 @@ function PurchaseDialog({ id, onClose, onChanged }: { id: string; onClose: () =>
   const payDlg = useDisclosure();
   const canRecord = s.can('purchases.record');
   const canPay = s.can('purchases.pay_supplier');
+  const sup = useSupplierOptions(canRecord);
   const changed = () => {
     reload();
     onChanged();
@@ -285,7 +286,7 @@ function PurchaseDialog({ id, onClose, onChanged }: { id: string; onClose: () =>
               <StatusBadge map={PURCHASE_STATUS} value={p.status} />
               {canRecord && p.status === 'ordered' && <button type="button" className="btn btn-sm" onClick={() => shipDlg.open()}><Icon name="truck" size={14} /> شحنه المورد</button>}
               {canRecord && open && <button type="button" className="btn btn-sm" onClick={() => editDlg.open()}><Icon name="edit" size={14} /> تعديل البيانات</button>}
-              {canPay && <button type="button" className="btn btn-sm" onClick={() => payDlg.open()}><Icon name="dollar" size={14} /> تسجيل دفعة للمورد</button>}
+              {canPay && p.supplier_id && <button type="button" className="btn btn-sm" onClick={() => payDlg.open()}><Icon name="dollar" size={14} /> تسجيل دفعة للمورد</button>}
               {canRecord && open && (
                 <button
                   type="button"
@@ -302,7 +303,7 @@ function PurchaseDialog({ id, onClose, onChanged }: { id: string; onClose: () =>
             <KV
               cols={2}
               rows={[
-                ['المورد', p.supplier_name],
+                ['المورد', p.supplier_name ?? <span key="s" className="faint">بلا مورد (مدفوعة وقت الشراء)</span>],
                 ['العملة وسعر الصرف', <span key="c" className="num">{p.currency} · {fmtNum(p.fx_rate, 4)} لكل 1 USD</span>],
                 ['تاريخ الشراء', fmtDate(p.purchase_date)],
                 ['الوصول المتوقع', fmtDate(p.expected_arrival_at)],
@@ -407,8 +408,9 @@ function PurchaseDialog({ id, onClose, onChanged }: { id: string; onClose: () =>
             title="تعديل بيانات العملية"
             description="لا يغيّر هذا النموذج أي مبلغ. تصحيح التكلفة يتم من خيارات البند."
             onClose={editDlg.close}
-            initial={{ supplierOrderRef: p.supplier_order_ref ?? '', invoiceNumber: p.invoice_number ?? '', supplierTrackingRef: p.supplier_tracking_ref ?? '', expectedArrivalAt: instantToDay(p.expected_arrival_at), notes: p.notes ?? '' }}
+            initial={{ supplierId: p.supplier_id ?? '', supplierOrderRef: p.supplier_order_ref ?? '', invoiceNumber: p.invoice_number ?? '', supplierTrackingRef: p.supplier_tracking_ref ?? '', expectedArrivalAt: instantToDay(p.expected_arrival_at), notes: p.notes ?? '' }}
             fields={[
+              { name: 'supplierId', label: 'المورد (اختياري)', type: 'select', options: sup.options, span: 2 },
               { name: 'supplierOrderRef', label: 'رقم طلب المورد', type: 'text', ltr: true },
               { name: 'invoiceNumber', label: 'رقم الفاتورة', type: 'text', ltr: true },
               { name: 'supplierTrackingRef', label: 'رقم تتبع المورد', type: 'text', ltr: true },
@@ -417,7 +419,7 @@ function PurchaseDialog({ id, onClose, onChanged }: { id: string; onClose: () =>
             ]}
             onSubmit={async (v) => {
               await api.patch(`/purchases/${id}`, {
-                supplierOrderRef: v.supplierOrderRef || null, invoiceNumber: v.invoiceNumber || null, supplierTrackingRef: v.supplierTrackingRef || null,
+                ...((v.supplierId || null) !== p.supplier_id ? { supplierId: v.supplierId || null } : {}), supplierOrderRef: v.supplierOrderRef || null, invoiceNumber: v.invoiceNumber || null, supplierTrackingRef: v.supplierTrackingRef || null,
                 expectedArrivalAt: dayToInstant(v.expectedArrivalAt), notes: v.notes || null, expectedVersion: p.version,
               });
               changed();
@@ -438,7 +440,7 @@ function PurchaseDialog({ id, onClose, onChanged }: { id: string; onClose: () =>
               changed();
             }}
           />
-          {canPay && <PaySupplierDialog open={payDlg.isOpen} onClose={payDlg.close} supplier={{ id: p.supplier_id, name: p.supplier_name }} purchaseId={id} defaultCurrency={p.currency} onDone={changed} />}
+          {canPay && p.supplier_id && <PaySupplierDialog open={payDlg.isOpen} onClose={payDlg.close} supplier={{ id: p.supplier_id, name: p.supplier_name }} purchaseId={id} defaultCurrency={p.currency} onDone={changed} />}
         </>
       )}
     </>

@@ -589,7 +589,7 @@ export async function expectedReceipts(ctx: Ctx, f: { q?: string; warehouseId?: 
   const purchases = (
     await q.query<{ id: string; ref: string; status: string; supplier_tracking_ref: string | null; supplier_order_ref: string | null; expected_arrival_at: Date | null; destination_warehouse_id: string | null; supplier_name: string }>(
       `SELECT p.id, p.ref, p.status, p.supplier_tracking_ref, p.supplier_order_ref, p.expected_arrival_at, p.destination_warehouse_id, s.name AS supplier_name
-         FROM purchases p JOIN suppliers s ON s.id = p.supplier_id ${w.sql}
+         FROM purchases p LEFT JOIN suppliers s ON s.id = p.supplier_id ${w.sql}
         ORDER BY p.expected_arrival_at NULLS LAST, p.created_at DESC, p.id LIMIT ${Math.min(Math.max(f.limit ?? 30, 1), 100)}`,
       w.params,
     )
