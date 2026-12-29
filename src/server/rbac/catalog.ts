@@ -16,6 +16,7 @@ export const PERMISSIONS: PermissionDef[] = [
   { key: 'orders.confirm_without_deposit', module: 'الطلبات', label: 'تأكيد طلب دون عربون (استثناء)', sensitive: true },
   { key: 'orders.confirm_without_consent', module: 'الطلبات', label: 'المتابعة دون موافقة الزبون على الرابط (استثناء)', sensitive: true },
   { key: 'orders.cancel', module: 'الطلبات', label: 'إلغاء الطلبات أو بنودها' },
+  { key: 'orders.delete', module: 'الطلبات', label: 'حذف الطلبات نهائياً مع كل ما يتبعها', sensitive: true },
   { key: 'orders.reassign', module: 'الطلبات', label: 'تغيير موظف المبيعات المسؤول' },
   { key: 'orders.adjust', module: 'الطلبات', label: 'اقتراح خصم أو تعديل سعر' },
   { key: 'orders.approve_adjustment', module: 'الطلبات', label: 'اعتماد الخصومات والتعديلات', sensitive: true },

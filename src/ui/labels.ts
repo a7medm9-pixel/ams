@@ -119,7 +119,7 @@ export const AUDIT_ACTION: Record<string, string> = {
   'exception.open': 'فتح استثناء', 'exception.reopen': 'إعادة فتح استثناء', 'expense.adjust': 'تعديل مصروف', 'expense.void': 'إلغاء مصروف',
   'expense_category.create': 'إنشاء فئة مصاريف', 'expense_category.update': 'تعديل فئة مصاريف', 'export.run': 'تصدير بيانات', 'fx.set': 'تحديد سعر صرف',
   'import.commit': 'اعتماد استيراد', 'import.create': 'رفع ملف استيراد', 'notification.confirm_sent': 'تأكيد إرسال رسالة', 'notification_template.update': 'تعديل قالب رسالة',
-  'order.cancel': 'إلغاء طلب', 'order.confirm_without_deposit': 'تأكيد طلب دون عربون', 'order.dispute': 'تسجيل نزاع على طلب', 'order.item_cancel': 'إلغاء بند من طلب',
+  'order.cancel': 'إلغاء طلب', 'order.delete': 'حذف طلب نهائياً', 'order.confirm_without_deposit': 'تأكيد طلب دون عربون', 'order.dispute': 'تسجيل نزاع على طلب', 'order.item_cancel': 'إلغاء بند من طلب',
   'order.reassign': 'نقل طلب إلى موظف آخر', 'order.regenerate_tracking': 'تجديد رابط التتبع', 'order.statement_print': 'طباعة كشف حساب طلب', 'package.cancel': 'إلغاء طرد', 'package.confirm_loss': 'تأكيد فقد طرد',
   'package.mark_found': 'تسجيل العثور على طرد', 'payment.reverse': 'عكس دفعة', 'payment.box_receive': 'تأكيد استلام دفعة في الصندوق', 'payment.box_missing': 'دفعة لم تصل إلى الصندوق', 'portal.feedback': 'تقييم من العميل', 'portal.login': 'دخول عميل إلى البوابة',
   'purchase.cancel': 'إلغاء عملية شراء', 'purchase.correct_cost': 'تصحيح تكلفة شراء', 'role.save': 'حفظ دور', 'setting.change': 'تعديل إعداد', 'setting.reset': 'إعادة إعداد إلى الافتراضي',

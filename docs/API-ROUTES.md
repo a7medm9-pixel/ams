@@ -67,6 +67,8 @@
 | GET | `/api/v1/orders/:id/consents` | سجل موافقات الزبون على الطلب: ما عُرض عليه، ونص السياسة، والوقت | staff | `orders.view_prices` |
 | POST | `/api/v1/orders/:id/consents/waive` | المتابعة دون موافقة الزبون على الرابط (استثناء بسبب مكتوب) | staff | `orders.confirm_without_consent` |
 | POST | `/api/v1/orders/:id/cancel` | إلغاء الطلب بسبب | staff | `orders.cancel` |
+| GET | `/api/v1/orders/:id/delete-preview` | ما الذي يُحذف مع الطلب، وما الذي يبقى لأن طلبات أخرى تشترك فيه، وأثره على الصناديق (لا يغيّر شيئاً) | staff | `orders.delete` |
+| POST | `/api/v1/orders/:id/delete` | حذف الطلب نهائياً مع كل ما يتبعه وحده (بعد نسخة احتياطية، وبكتابة رقم الطلب) | staff | `orders.delete` |
 | POST | `/api/v1/orders/:id/reassign` | نقل الطلب إلى موظف مبيعات آخر (يؤثر على العمولة) | staff | `orders.reassign` |
 | POST | `/api/v1/orders/:id/pause` | إيقاف/استئناف الطلب مؤقتاً | staff | `orders.edit` |
 | POST | `/api/v1/orders/:id/dispute` | حالة النزاع (none/open/resolved) | staff | `exceptions.manage` |

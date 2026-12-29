@@ -58,6 +58,15 @@ async function recomputeTotals(tx: Tx, shipmentId: string) {
   );
 }
 
+/** An order's packages were deleted from a shipment that others share: its weight, and its arrival if they were the last ones awaited. */
+export async function afterPackagesRemoved(tx: Tx, c: Ctx, shipmentId: string) {
+  await recomputeTotals(tx, shipmentId);
+  await tx.query('UPDATE shipments SET version = version + 1 WHERE id = $1', [shipmentId]);
+  const waiting = (await tx.query('SELECT 1 FROM shipment_packages WHERE shipment_id = $1 AND active LIMIT 1', [shipmentId])).rowCount;
+  const came = (await tx.query("SELECT 1 FROM shipment_packages WHERE shipment_id = $1 AND end_reason = 'received' LIMIT 1", [shipmentId])).rowCount;
+  if (!waiting && came) await finalizeShipmentReceipt(tx, c, shipmentId);
+}
+
 /** Orders must recompute ETA / status after the shipment itself changed (dates, membership). */
 async function refreshShipmentOrders(tx: Tx, c: Ctx, shipmentId: string) {
   const items = (

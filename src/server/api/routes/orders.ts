@@ -6,6 +6,7 @@ import {
   addItem, approveAccounting, cancelItemQty, cancelOrder, confirmOrder, createOrder, decideAdjustment, getOrder, getTrackingLink, listConsents, listOrders,
   proposeAdjustment, reassignSales, regenerateTrackingLink, removeDraftItem, setDisputeStatus, setPaused, submitOrder, updateItem, updateOrder, waiveConsent,
 } from '../../orders/service';
+import { deleteOrder, previewOrderDelete } from '../../orders/remove';
 import { renderStatementPdf } from '../../orders/invoice';
 import { prepareNotification } from '../../ops/notifications';
 import { Binary, route, type AnyRoute } from '../core';
@@ -164,6 +165,15 @@ export const orderRoutes: AnyRoute[] = [
   route({
     method: 'POST', path: '/orders/:id/cancel', tag: 'orders', summary: 'إلغاء الطلب بسبب', auth: 'staff', perm: ['orders.cancel'],
     input: body({ id, reason }), handler: async ({ ctx, input }) => cancelOrder(ctx, input.id, input.reason),
+  }),
+  route({
+    method: 'GET', path: '/orders/:id/delete-preview', tag: 'orders', summary: 'ما الذي يُحذف مع الطلب، وما الذي يبقى لأن طلبات أخرى تشترك فيه، وأثره على الصناديق (لا يغيّر شيئاً)', auth: 'staff', perm: ['orders.delete'],
+    input: query({ id }), handler: async ({ ctx, input }) => previewOrderDelete(ctx, input.id),
+  }),
+  route({
+    method: 'POST', path: '/orders/:id/delete', tag: 'orders', summary: 'حذف الطلب نهائياً مع كل ما يتبعه وحده (بعد نسخة احتياطية، وبكتابة رقم الطلب)', auth: 'staff', perm: ['orders.delete'],
+    input: body({ id, reason, confirmRef: str(40), token: str(64), withCustomer: z.boolean().optional() }),
+    handler: async ({ ctx, input }) => { const { id: oid, ...x } = input; return deleteOrder(ctx, oid, x); },
   }),
   route({
     method: 'POST', path: '/orders/:id/reassign', tag: 'orders', summary: 'نقل الطلب إلى موظف مبيعات آخر (يؤثر على العمولة)', auth: 'staff', perm: ['orders.reassign'],

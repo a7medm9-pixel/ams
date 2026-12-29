@@ -1,5 +1,6 @@
 'use client';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useMemo, useState, type ReactNode } from 'react';
 import { api, downloadUrl, newKey } from '@/ui/api';
 import { AttachmentField, AttachmentLink, AttachmentList, type UploadedFile } from '@/ui/attachments';
@@ -21,6 +22,7 @@ import { useMutation } from '@/ui/forms';
 import { useToast } from '@/ui/toast';
 import { PaymentStatus, waitsForBox } from './box-payments';
 import { ConsentAlert, ConsentCard, SendApprovalDialog } from './order-consent';
+import { DeleteOrderDialog } from './order-delete';
 
 type Tab = 'payments' | 'logistics' | 'timeline' | 'exceptions' | 'files' | 'messages';
 
@@ -61,6 +63,8 @@ export function OrderDetailView({ id }: { id: string }) {
   const trackDlg = useDisclosure();
   const approvalDlg = useDisclosure();
   const addItemDlg = useDisclosure();
+  const deleteDlg = useDisclosure();
+  const router = useRouter();
 
   const refreshAll = () => {
     reload();
@@ -143,7 +147,7 @@ export function OrderDetailView({ id }: { id: string }) {
           await m.run(() => api.post(`/orders/${id}/approve-accounting`), { ok: 'تم الاعتماد', after: refreshAll });
       },
     },
-    { divider: true, label: '', hidden: !s.can('orders.cancel') || done || o.isDraft },
+    { divider: true, label: '', hidden: !s.can('orders.delete') && (!s.can('orders.cancel') || done || o.isDraft) },
     {
       label: 'إلغاء الطلب', icon: 'x' as const, danger: true, hidden: !s.can('orders.cancel') || done || o.isDraft,
       onClick: async () => {
@@ -151,6 +155,7 @@ export function OrderDetailView({ id }: { id: string }) {
         if (reason !== null) await m.run(() => api.post(`/orders/${id}/cancel`, { reason }), { ok: 'أُلغي الطلب', after: refreshAll });
       },
     },
+    { label: 'حذف الطلب نهائياً', icon: 'trash' as const, danger: true, hidden: !s.can('orders.delete'), onClick: () => deleteDlg.open() },
   ];
 
   return (
@@ -641,6 +646,7 @@ export function OrderDetailView({ id }: { id: string }) {
 
       <PaymentDialog open={payDlg.isOpen} onClose={payDlg.close} orderId={id} cur={cur} remaining={fin.remaining} after={refreshAll} />
       <TrackingDialog open={trackDlg.isOpen} onClose={trackDlg.close} orderId={id} canRegen={s.can('orders.edit')} />
+      {deleteDlg.isOpen && <DeleteOrderDialog orderId={id} onClose={deleteDlg.close} onDeleted={() => router.replace('/app/orders')} />}
       <SendApprovalDialog open={approvalDlg.isOpen} onClose={approvalDlg.close} orderId={id} canSend={s.can('notifications.send')} after={refreshAll} />
       <MessageDialog open={msgDlg.isOpen} onClose={msgDlg.close} orderId={id} after={refreshAll} />
 
