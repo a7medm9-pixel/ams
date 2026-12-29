@@ -2,6 +2,7 @@
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { purchaseTooLow } from '@/lib/commission-basis';
+import { productLink } from '@/lib/product-link';
 import { ApiError, api, errMessage, fieldErrors, newKey } from '@/ui/api';
 import { CustomerPicker, type CustomerLite } from '@/ui/customer-picker';
 import { Checkbox, Field, NumberInput, Select, TextInput, Textarea } from '@/ui/forms';
@@ -91,7 +92,7 @@ export function OrderNewView() {
         governorate: f.governorate || undefined, address: f.address || undefined, depositRequired: f.depositRequired ? normalizeNumberInput(f.depositRequired) : undefined,
         internalNotes: f.internalNotes || undefined, customerNotes: f.customerNotes || undefined,
         items: filled.map((r) => ({
-          name: r.name.trim(), url: r.url.trim() || undefined, qty: parseInt(r.qty), sellUnitPrice: normalizeNumberInput(r.price),
+          name: r.name.trim(), url: productLink(r.url) || undefined, qty: parseInt(r.qty), sellUnitPrice: normalizeNumberInput(r.price),
           ...(r.site !== '' ? { sitePrice: normalizeNumberInput(r.site), siteCurrency: r.siteCur } : {}),
         })),
         submit: mode === 'submit',
@@ -223,8 +224,8 @@ export function OrderNewView() {
                         <Select value={r.siteCur} onChange={(v) => setRows((x) => x.map((y) => (y.key === r.key ? { ...y, siteCur: v } : y)))} options={currencies.map((c) => ({ value: c, label: c }))} aria-label={`عملة سعر الموقع ${i + 1}`} style={{ width: 80 }} />
                       </div>
                     </Field>
-                    <Field className="grow hide-m">
-                      <TextInput ltr value={r.url} onChange={(v) => setRows((x) => x.map((y) => (y.key === r.key ? { ...y, url: v } : y)))} placeholder="رابط المنتج (اختياري) https://…" aria-label={`رابط ${i + 1}`} />
+                    <Field className="grow">
+                      <TextInput ltr value={r.url} onChange={(v) => setRows((x) => x.map((y) => (y.key === r.key ? { ...y, url: v } : y)))} placeholder="رابط المنتج (اختياري)" aria-label={`رابط ${i + 1}`} />
                     </Field>
                     <button type="button" className="btn btn-ghost btn-icon" aria-label="حذف البند" disabled={rows.length === 1} onClick={() => setRows((x) => x.filter((y) => y.key !== r.key))}>
                       <Icon name="trash" size={16} />

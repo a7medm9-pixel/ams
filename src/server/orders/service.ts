@@ -120,7 +120,7 @@ function validateItem(i: ItemInputDto, serviceType: string) {
   if (i.buyUnitPrice != null && (D(i.buyUnitPrice).isNaN() || D(i.buyUnitPrice).isNeg())) throw badRequest('INVALID_PRICE', 'سعر الشراء غير صالح');
   if (i.sitePrice != null && (D(i.sitePrice).isNaN() || D(i.sitePrice).isNeg())) throw badRequest('INVALID_PRICE', 'سعر الموقع غير صالح');
   if (i.isCustomerOwned && serviceType !== 'shipping_only') throw badRequest('CUSTOMER_OWNED_ONLY_SHIPPING', 'بضاعة العميل تُستخدم مع خدمة الشحن فقط');
-  if (i.url && !/^https?:\/\//i.test(i.url)) throw badRequest('INVALID_URL', 'رابط المنتج يجب أن يبدأ بـ http أو https');
+  assertLink(i.url);
 }
 
 /** The website price keeps the exchange rate of the day it was entered, like every other money figure. */
@@ -553,6 +553,10 @@ export async function addItem(ctx: Ctx, orderId: string, item: ItemInputDto, exp
   });
 }
 
+function assertLink(url: string | null | undefined) {
+  if (url && !/^https?:\/\//i.test(url)) throw badRequest('INVALID_URL', 'رابط المنتج يجب أن يبدأ بـ http أو https');
+}
+
 export async function updateItem(
   ctx: Ctx,
   itemId: string,
@@ -575,7 +579,10 @@ export async function updateItem(
     const allowAfter = await getSetting<boolean>(tx, 'orders.allow_edit_after_purchase');
     const committed = await committedQty(tx, itemId);
     if (patch.name !== undefined) set('name', patch.name.trim());
-    if (patch.url !== undefined) set('url', patch.url);
+    if (patch.url !== undefined) {
+      assertLink(patch.url);
+      set('url', patch.url || null);
+    }
     if (patch.notes !== undefined) set('notes', patch.notes);
     if (patch.qty !== undefined) {
       if (!Number.isInteger(patch.qty) || patch.qty <= 0) throw badRequest('INVALID_QTY', 'الكمية غير صالحة');

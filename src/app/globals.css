@@ -464,7 +464,7 @@ pre.json { background: #0f1b2b; color: #d7e3f4; padding: .8rem; border-radius: 1
 .stack-xs { display: flex; flex-direction: column; gap: .2rem; }
 .grow { flex: 1 1 auto; min-width: 0; }
 .menu-item.muted { cursor: default; }
-@media (max-width: 720px) { .item-row.order-new { grid-template-columns: 1fr 1fr; } .item-row.order-new > :nth-child(5) { display: none; } }
+@media (max-width: 720px) { .item-row.order-new { grid-template-columns: 1fr 1fr; } .item-row.order-new > :nth-child(5) { grid-column: 1 / -1; grid-row: 4; } .item-row.order-new > :nth-child(6) { justify-self: end; align-self: end; } }
 
 /* warehouse cards */
 .wh-card { position: relative; display: block; text-align: start; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-1); padding: 1rem 1.1rem; font: inherit; color: var(--text); cursor: pointer; }

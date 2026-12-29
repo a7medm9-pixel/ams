@@ -112,7 +112,7 @@ function QueueTab({ onRecorded }: { onRecorded: () => void }) {
                   <td><input type="checkbox" aria-label={`تحديد ${r.name}`} checked={sel.has(r.order_item_id)} onChange={() => toggle(r.order_item_id)} /></td>
                   <td data-label="البند">
                     <strong>{r.name}</strong>
-                    {r.url && <> <a href={r.url} target="_blank" rel="noopener noreferrer" className="small" aria-label="رابط المنتج"><Icon name="link" size={13} /></a></>}
+                    <div className="small">{r.url ? <a href={r.url} target="_blank" rel="noopener noreferrer"><Icon name="link" size={13} /> فتح رابط المنتج</a> : <span className="faint">بلا رابط للمنتج</span>}</div>
                     {r.purchased > 0 && <div className="small muted">سبق شراء {fmtNum(r.purchased)} من {fmtNum(r.active_qty)}</div>}
                   </td>
                   <td data-label="الطلب"><Link href={`/app/orders/${r.order_id}`}><Ref>{r.order_ref}</Ref></Link></td>

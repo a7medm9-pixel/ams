@@ -7,6 +7,7 @@ import { AttachmentField, AttachmentLink, AttachmentList, type UploadedFile } fr
 import { OrderPhotos } from '@/ui/item-photos';
 import { FormModal, type FieldDef } from '@/ui/forms';
 import { purchaseTooLow } from '@/lib/commission-basis';
+import { productLink } from '@/lib/product-link';
 import { fmtDate, fmtDateTime, fmtNum, fmtPct, fmtQty, normalizeNumberInput } from '@/ui/format';
 import { useApi, useDisclosure } from '@/ui/hooks';
 import { Icon } from '@/ui/icons';
@@ -780,7 +781,7 @@ export function OrderDetailView({ id }: { id: string }) {
           const siteChanged = (site === '' ? null : Number(normalizeNumberInput(site))) !== (it.sitePrice != null ? Number(it.sitePrice) : null) || (site !== '' && v.siteCurrency !== (it.siteCurrency ?? 'USD'));
           const sellChanged = Number(normalizeNumberInput(String(v.sellUnitPrice))) !== Number(it.sellUnitPrice ?? 0);
           await api.patch(`/order-items/${it.id}`, {
-            name: v.name, qty: parseInt(String(v.qty)), url: v.url || null,
+            name: v.name, qty: parseInt(String(v.qty)), url: productLink(v.url) || null,
             ...(sellChanged ? { sellUnitPrice: normalizeNumberInput(String(v.sellUnitPrice)) } : {}),
             ...(siteChanged ? { sitePrice: site === '' ? null : normalizeNumberInput(site), siteCurrency: v.siteCurrency } : {}),
           });
@@ -804,7 +805,7 @@ export function OrderDetailView({ id }: { id: string }) {
         onSubmit={async (v) => {
           const site = String(v.sitePrice ?? '').trim();
           await api.post(`/orders/${id}/items`, {
-            name: v.name, qty: parseInt(String(v.qty)), sellUnitPrice: normalizeNumberInput(String(v.sellUnitPrice)), url: v.url || undefined, expectedVersion: o.version,
+            name: v.name, qty: parseInt(String(v.qty)), sellUnitPrice: normalizeNumberInput(String(v.sellUnitPrice)), url: productLink(v.url) || undefined, expectedVersion: o.version,
             ...(site ? { sitePrice: normalizeNumberInput(site), siteCurrency: v.siteCurrency } : {}),
           });
           toast.ok('أُضيف البند');
