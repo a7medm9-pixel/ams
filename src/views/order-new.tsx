@@ -1,10 +1,12 @@
 'use client';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
+import { purchaseTooLow } from '@/lib/commission-basis';
 import { ApiError, api, errMessage, fieldErrors, newKey } from '@/ui/api';
 import { CustomerPicker, type CustomerLite } from '@/ui/customer-picker';
 import { Checkbox, Field, NumberInput, Select, TextInput, Textarea } from '@/ui/forms';
-import { fmtMoney, normalizeNumberInput } from '@/ui/format';
+import { fmtMoney, fmtQty, normalizeNumberInput } from '@/ui/format';
+import { useApi } from '@/ui/hooks';
 import { Icon } from '@/ui/icons';
 import { Alert, Card, PageHead, Spinner, cx } from '@/ui/kit';
 import { SERVICE_TYPE, SHIPPING_METHOD_LONG, SHIP_FROM, SOURCE, flag, label, optionsOf } from '@/ui/labels';
@@ -43,9 +45,24 @@ export function OrderNewView() {
   const total = useMemo(() => rows.reduce((a, r) => a + (Number(normalizeNumberInput(r.price)) || 0) * (parseInt(r.qty) || 0), 0), [rows]);
   const filled = rows.filter((r) => r.name.trim());
   const suggested = Math.round(total * 0.3333 * 100) / 100;
-  // the employee's profit for his commission, shown while every website price is in the order currency (otherwise it appears on the order page)
-  const sameCur = filled.length > 0 && filled.every((r) => r.site !== '' && r.siteCur === cur);
-  const sitePt = sameCur ? filled.reduce((a, r) => a + ((Number(normalizeNumberInput(r.price)) || 0) - (Number(normalizeNumberInput(r.site)) || 0)) * (parseInt(r.qty) || 0), 0) : null;
+  // The commission comes from the PROFIT (sale − the purchase price written here), never from the sale: the sum is shown while the order is
+  // being entered, in dollars, so a price in another currency is converted at the rate the order will be saved with.
+  const fx = useApi<Record<string, string>>('/fx-rates/current');
+  const rateNow = useApi<{ rate: number | null; deductCnCosts: boolean }>(s.can('commissions.view_own') ? '/commission-rate/now' : null);
+  const perUsd = (c: string) => (c === 'USD' ? 1 : Number(fx.data?.[c]) || null);
+  const usdOf = (v: string, c: string) => {
+    const per = perUsd(c);
+    return v === '' || per === null ? null : (Number(normalizeNumberInput(v)) || 0) / per;
+  };
+  const lineUsd = filled.map((r) => ({ name: r.name.trim(), qty: parseInt(r.qty) || 0, sell: usdOf(r.price, cur), buy: usdOf(r.site, r.siteCur) }));
+  const known = lineUsd.length > 0 && lineUsd.every((l) => l.sell !== null && l.buy !== null);
+  const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+  const sellUsd = known ? r2(lineUsd.reduce((a, l) => a + l.sell! * l.qty, 0)) : 0;
+  const buyUsd = known ? r2(lineUsd.reduce((a, l) => a + r2(l.buy! * l.qty), 0)) : 0;
+  const profit = known ? r2(sellUsd - buyUsd) : null;
+  const tooLow = lineUsd.filter((l) => l.buy !== null && l.buy > 0 && l.sell !== null && purchaseTooLow(l.sell, l.buy));
+  const noRate = [...new Set(filled.flatMap((r) => [cur, ...(r.site !== '' ? [r.siteCur] : [])]))].filter((c) => fx.data && perUsd(c) === null);
+  const cnCosts = f.purchaseCountry === 'CN' && rateNow.data?.deductCnCosts !== false;
 
   async function save(mode: 'draft' | 'submit') {
     setError(null);
@@ -179,7 +196,7 @@ export function OrderNewView() {
             {fe.shipFrom && <p className="err small" role="alert" style={{ margin: '.5rem 0 0', color: 'var(--red-ink)' }}>{fe.shipFrom}</p>}
             {f.purchaseCountry && (
               <p className="small muted" style={{ margin: '.6rem 0 0' }}>
-                {f.purchaseCountry === 'CN' ? 'العمولة من: سعر البيع − سعر الشراء − الشحن والجمارك والتوصيل.' : 'العمولة من: سعر البيع − سعر الشراء.'}
+                {cnCosts ? 'العمولة من الربح: سعر البيع − سعر الشراء − الشحن والجمارك والتوصيل.' : 'العمولة من الربح: سعر البيع − سعر الشراء.'}
               </p>
             )}
           </Card>
@@ -221,9 +238,37 @@ export function OrderNewView() {
               <strong style={{ fontSize: '1.2rem' }}><Money v={total} cur={cur} /></strong>
             </div>
             {needSite && (
-              <div className="spread" style={{ marginTop: '.4rem' }}>
-                <span className="muted small">{f.purchaseCountry === 'CN' ? 'ربحك من الطلب (قبل خصم الشحن والجمارك والتوصيل)' : 'ربحك من الطلب (تُحسب عمولتك منه)'}</span>
-                <span>{sitePt !== null ? <Money v={sitePt} cur={cur} strong /> : <span className="faint small">{filled.length && filled.every((r) => r.site !== '') ? 'يظهر في صفحة الطلب بعد الحفظ' : 'يظهر بعد إدخال أسعار الشراء'}</span>}</span>
+              <div className="stack-sm" style={{ marginTop: '.4rem' }}>
+                {profit === null ? (
+                  <div className="spread">
+                    <span className="muted small">الربح والعمولة</span>
+                    <span className="faint small">{noRate.length ? `لا يوجد سعر صرف لـ ${noRate.join('، ')}` : 'يظهران بعد إدخال سعر البيع وسعر الشراء'}</span>
+                  </div>
+                ) : (
+                  <>
+                    <div className="spread">
+                      <span className="muted small">سعر الشراء</span>
+                      <Money v={buyUsd} cur="USD" />
+                    </div>
+                    <div className="spread">
+                      <span className="muted small">الربح (سعر البيع − سعر الشراء)</span>
+                      <Money v={profit} cur="USD" strong />
+                    </div>
+                    {rateNow.data?.rate != null && (
+                      <div className="spread">
+                        <span className="muted small">
+                          العمولة: <span className="ltr">{fmtQty(rateNow.data.rate * 100, 2)}%</span> من الربح{cnCosts ? ' (قبل خصم الشحن والجمارك والتوصيل)' : ''}
+                        </span>
+                        <Money v={r2(profit * rateNow.data.rate)} cur="USD" strong />
+                      </div>
+                    )}
+                  </>
+                )}
+                {tooLow.length > 0 && (
+                  <Alert tone="warn" icon="alert">
+                    سعر الشراء قليل جداً مقارنة بسعر البيع{tooLow.length === 1 ? ` في «${tooLow[0].name}»` : ` في ${tooLow.length} بنود`}. تأكد من الرقم ومن العملة (درهم أو دولار)، لأن العمولة تُحسب من الربح.
+                  </Alert>
+                )}
               </div>
             )}
           </Card>

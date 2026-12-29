@@ -13,3 +13,7 @@ export function pairRate(a: Amount, b: Amount): string | null {
   const v = other.amount / base.amount;
   return `1 ${base.currency} = ${v.toLocaleString('en-US', { maximumFractionDigits: v < 1 ? 6 : v < 100 ? 4 : 2 })} ${other.currency}`;
 }
+
+/** Currencies with an official fixed rate (units per 1 US dollar). A rate far from it is a typing mistake, or the price of another currency. */
+export const PEGGED: Record<string, number> = { AED: 3.6725 };
+export const offPeg = (currency: string, rate: number): boolean => !!PEGGED[currency] && Math.abs(rate - PEGGED[currency]) / PEGGED[currency] > 0.05;

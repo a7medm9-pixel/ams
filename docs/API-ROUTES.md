@@ -231,6 +231,7 @@
 | الطريقة | المسار | الوصف | الدخول | الصلاحيات (إحداها) |
 |---|---|---|---|---|
 | GET | `/api/v1/commission-rate` | نسبة عمولة المبيعات السارية (كما تظهر في الإعدادات) | staff | `commissions.manage` `commissions.approve` `commissions.view_all` |
+| GET | `/api/v1/commission-rate/now` | النسبة التي تُطبَّق على ربح الطلب الجديد (تظهر لمن يدخل الطلب) | staff | `commissions.view_own` |
 | POST | `/api/v1/commission-rate` | تعديل نسبة عمولة المبيعات من بداية شهر (نسخة سياسة جديدة معتمدة) — تتطلب أيضاً commissions.approve | staff | `commissions.manage` |
 | GET | `/api/v1/commission-policies` | سياسات العمولة (قابلة للتعديل دون تغيير الكود) | staff | `commissions.manage` `commissions.approve` `commissions.view_all` |
 | POST | `/api/v1/commission-policies` | إنشاء/تعديل مسودة سياسة (شرائح، طريقة الاحتساب، شرط الاستحقاق، عمولة التوصيل) | staff | `commissions.manage` |

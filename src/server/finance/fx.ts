@@ -1,3 +1,4 @@
+import { offPeg, PEGGED } from '@/lib/exchange';
 import { D } from '@/lib/money';
 import { assertCan, audit, inTx, reader, type Ctx } from '../ctx';
 import type { Queryable } from '../db';
@@ -29,7 +30,8 @@ export async function listFxRates(ctx: Ctx, currency?: string) {
 
 /**
  * Adds a new rate (history is never edited). Orders, payments, purchases and expenses LOCK the rate in force when
- * they are created, so a new rate never rewrites past figures. A change above 25% needs an explicit confirmation.
+ * they are created, so a new rate never rewrites past figures. A change above 25%, or a rate away from an official fixed one (the dirham),
+ * needs an explicit confirmation.
  */
 export async function setFxRate(ctx: Ctx, input: { currency: string; rate: string | number; effectiveAt?: Date; source?: string; note?: string; confirmLargeChange?: boolean }) {
   assertCan(ctx, 'fx.manage');
@@ -38,6 +40,9 @@ export async function setFxRate(ctx: Ctx, input: { currency: string; rate: strin
   const rate = D(input.rate);
   if (rate.isNaN() || rate.lte(0)) throw badRequest('INVALID_FX', 'سعر الصرف يجب أن يكون أكبر من صفر');
   if (!(await getSetting<string[]>(reader(ctx), 'finance.currencies')).includes(currency)) throw badRequest('CURRENCY_DISABLED', `العملة ${currency} غير مفعّلة. فعّلها من الإعدادات أولاً.`);
+  if (offPeg(currency, rate.toNumber()) && !input.confirmLargeChange) {
+    throw unprocessable('LARGE_FX_CHANGE', `سعر ${currency} ثابت تقريباً: كل دولار يساوي ${PEGGED[currency]}، والرقم المكتوب ${rate.toString()}. اكتب كم ${currency} يساوي الدولار الواحد، لا سعره بالليرة. أكّد فقط إن كنت متأكداً.`, { previous: String(PEGGED[currency]) });
+  }
   return inTx(ctx, async (tx, c) => {
     const last = (await tx.query<{ rate: string }>('SELECT rate::text AS rate FROM fx_rates WHERE currency = $1 ORDER BY effective_at DESC, created_at DESC LIMIT 1', [currency])).rows[0];
     if (last) {

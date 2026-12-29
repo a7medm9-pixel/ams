@@ -1,3 +1,4 @@
+import { purchaseTooLow } from '@/lib/commission-basis';
 import { D, ZERO, round, type Dec } from '@/lib/money';
 import { assertCan, audit, can, inTx, reader, type Ctx } from '../ctx';
 import type { Queryable } from '../db';
@@ -208,7 +209,7 @@ export async function getCommissionRate(ctx: Ctx) {
   const frozen = (await q.query("SELECT 1 FROM commission_runs WHERE period_month >= $1 AND status IN ('approved','paid') LIMIT 1", [month])).rowCount > 0;
   const view = (p: { tiers: Tier[]; deduct_cn_costs: boolean; effective_from: string }) => ({
     // null = the policy in force has several rates (edited from the policies screen)
-    rate: new Set(p.tiers.map((t) => t.rate)).size === 1 ? p.tiers[0].rate : null,
+    rate: flatRate(p),
     tiers: p.tiers,
     deductCnCosts: p.deduct_cn_costs,
     effectiveFrom: p.effective_from,
@@ -335,6 +336,16 @@ interface BaseLine {
   gp: Dec;
 }
 
+/** The one rate a policy applies to every profit level; null when it has several (they are reached by the month's total, not by one order). */
+export const flatRate = (p: Pick<PolicyRow, 'tiers'>): number | null => (new Set(p.tiers.map((t) => t.rate)).size === 1 ? p.tiers[0].rate : null);
+
+/** The rate shown while an order is being entered, so whoever enters it sees the commission it brings. */
+export async function commissionRateNow(ctx: Ctx) {
+  assertCan(ctx, 'commissions.view_own');
+  const cur = await policyOfMonthOf(reader(ctx), ctx.now());
+  return { rate: cur ? flatRate(cur.policy) : null, deductCnCosts: !!cur?.policy.deduct_cn_costs };
+}
+
 /** The policy whose statement an order delivered at `at` falls into (statements are monthly). */
 export async function policyOfMonthOf(q: Queryable, at: Date) {
   return activeCommissionPolicy(q, lastDayOf(await monthOf(at, await getSetting<string>(q, 'locale.default_timezone'), q)));
@@ -453,6 +464,10 @@ export async function computeRunData(
     }
     if (f.money.itemsWithoutSitePrice > 0) {
       warnings.push({ code: 'SITE_PRICE_MISSING', ref: o.ref, message: `الطلب ${o.ref}: ${f.money.itemsWithoutSitePrice} بند بلا سعر موقع، فاحتُسب ربحه للعمولة على تكلفة الشراء الفعلية.` });
+    }
+    const low = f.money.items.filter((i) => i.hasSitePrice && i.qtyNet > 0 && purchaseTooLow(i.sellNetUsd.toNumber(), i.commissionCostUsd!.toNumber())).length;
+    if (low) {
+      warnings.push({ code: 'SITE_PRICE_LOW', ref: o.ref, message: `الطلب ${o.ref}: سعر الشراء المسجّل لـ ${low} بند قليل جداً مقارنة بسعر البيع، فتبدو العمولة كأنها من سعر البيع كله. راجع السعر وعملته قبل اعتماد الكشف.` });
     }
     if (costs?.sharedShipmentCost) {
       warnings.push({ code: 'CN_SHARED_COST', ref: o.ref, message: `الطلب ${o.ref} (مستودع الصين) في شحنة مشتركة مع طلبات أخرى، فلم تُخصم تكلفة الشحنة من عمولته. سجّل حصة الطلب كمصروف على الطلب نفسه لتُخصم.` });

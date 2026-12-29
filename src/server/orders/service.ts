@@ -6,7 +6,7 @@ import { assertCan, audit, can, inTx, reader, type Ctx } from '../ctx';
 import { bump, contains, fxAt, lockRow, nextRef, orderBy, pageOf, paged, requireFx, Where, type PageInput } from '../common';
 import { config } from '../env';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../errors';
-import { commissionBase, policyOfMonthOf } from '../finance/commissions';
+import { commissionBase, flatRate, policyOfMonthOf } from '../finance/commissions';
 import { loadCommissionCosts, loadOrderFinance, loadOrderProfit } from '../finance/loaders';
 import { assertAttachmentUsable, linkAttachment } from '../files';
 import { createCustomer, type CustomerInput } from '../customers/service';
@@ -341,6 +341,10 @@ export async function getOrder(ctx: Ctx, id: string) {
   const detail = costs || profitPerm ? await loadOrderProfit(q, id, fin ?? undefined) : null;
   const commissionPolicy = prices ? await policyOfMonthOf(q, o.delivered_at ?? ctx.now()) : null;
   const commissionCosts = commissionPolicy?.policy.deduct_cn_costs ? (await loadCommissionCosts(q, [id])).get(id) : undefined;
+  const base = fin ? commissionBase(fin, commissionCosts) : null;
+  // the rate itself is for the employee who earns it and for whoever manages commissions
+  const seesCommission = can(a, 'commissions.view_all') || can(a, 'commissions.manage') || can(a, 'commissions.approve') || (can(a, 'commissions.view_own') && o.sales_id === a.id);
+  const commissionRate = commissionPolicy && seesCommission ? flatRate(commissionPolicy.policy) : null;
   const moneyItems = new Map((fin?.money.items ?? []).map((m) => [m.itemId, m]));
   const phoneOk = can(a, 'customers.view');
   return {
@@ -377,8 +381,12 @@ export async function getOrder(ctx: Ctx, id: string) {
           grossProfitUsd: (costs && prices) || profitPerm ? dec(fin.money.grossProfitUsd) : null,
           // the employee's own figure (sell − the website prices he entered): it reveals nothing beyond the prices he may already see
           // China warehouse: the order's own shipping/customs/delivery expenses are deducted first, exactly as in the monthly statement
-          commissionGpUsd: prices ? dec(commissionBase(fin, commissionCosts)) : null,
+          commissionGpUsd: prices ? dec(base) : null,
           commissionBeforeCostsUsd: prices ? dec(fin.money.commissionGpUsd) : null,
+          // how that figure comes about: the purchase prices the employee recorded, in dollars, and the rate applied to the PROFIT
+          commissionPurchaseUsd: prices && fin.money.commissionGpUsd !== null ? dec(fin.money.netValueUsd.minus(fin.money.commissionGpUsd)) : null,
+          commissionRate,
+          commissionUsd: prices && commissionRate !== null && base !== null ? dec(round(base.mul(commissionRate), 2)) : null,
           commissionCosts: prices && commissionCosts ? { totalUsd: dec(commissionCosts.totalUsd), pending: commissionCosts.pending, shared: commissionCosts.sharedShipmentCost } : null,
           itemsWithoutSitePrice: prices ? fin.money.itemsWithoutSitePrice : null,
           netProfitBeforeCommissionUsd: profitPerm ? dec(detail?.profit.netProfitBeforeCommissionUsd) : null,

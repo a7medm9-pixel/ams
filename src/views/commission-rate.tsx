@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { api, errMessage } from '@/ui/api';
 import { Checkbox, Field, NumberInput, Select } from '@/ui/forms';
-import { fmtDate, fmtNum, normalizeNumberInput } from '@/ui/format';
+import { fmtDate, fmtQty, normalizeNumberInput } from '@/ui/format';
 import { useApi } from '@/ui/hooks';
 import { Icon } from '@/ui/icons';
 import { Alert, Card, ErrorState, KV, Loading } from '@/ui/kit';
@@ -14,7 +14,7 @@ import { useToast } from '@/ui/toast';
 interface RateView { rate: number | null; tiers: { above: number; rate: number }[]; deductCnCosts: boolean; effectiveFrom: string }
 interface RateInfo { month: string; current: (RateView & { approved: boolean }) | null; scheduled: RateView | null; currentMonthFrozen: boolean }
 
-const pct = (r: number) => `${fmtNum(Math.round(r * 1e4) / 100, 2)}%`;
+const pct = (r: number) => `${fmtQty(Math.round(r * 1e4) / 100, 2)}%`;
 const rateText = (v: RateView) => (v.rate !== null ? pct(v.rate) : v.tiers.map((t) => pct(t.rate)).join(' / '));
 
 /** Settings → sales commission: one rate for every profit level, and what is deducted for the China warehouse. */
@@ -40,13 +40,13 @@ function RateForm({ data, onSaved }: { data: RateInfo; onSaved: () => void }) {
   const canEdit = s.can('commissions.manage') && s.can('commissions.approve');
   const n = Number(normalizeNumberInput(rate));
   const valid = rate.trim() !== '' && Number.isFinite(n) && n >= 0 && n <= 100;
-  const example = valid ? (base: number) => `${fmtNum(Math.round(base * n) / 100, 2)}$` : () => '—';
+  const example = valid ? (base: number) => `${fmtQty(Math.round(base * n) / 100, 2)}$` : () => '—';
 
   const save = async () => {
     setErr(null);
     if (!valid) return setErr('اكتب نسبة بين 0 و100');
     const ok = await confirm({
-      title: `نسبة العمولة ${fmtNum(n, 2)}%`,
+      title: `نسبة العمولة ${fmtQty(n, 2)}% من الربح`,
       message: from === 'this_month' ? 'تُطبَّق على كل الطلبات المسلَّمة من أول هذا الشهر. الكشوف المعتمدة سابقاً لا تتغيّر.' : 'تُطبَّق على الطلبات المسلَّمة من أول الشهر القادم. هذا الشهر يبقى على نسبته الحالية.',
       confirmLabel: 'حفظ النسبة',
     });
@@ -65,7 +65,7 @@ function RateForm({ data, onSaved }: { data: RateInfo; onSaved: () => void }) {
 
   return (
     <div className="stack">
-      <Card title="نسبة عمولة المبيعات">
+      <Card title="نسبة عمولة المبيعات من الربح">
         <div className="stack">
           {err && <Alert tone="danger" icon="alert">{err}</Alert>}
           {cur && !cur.approved && <Alert tone="warn" icon="alert">النسبة الحالية ({rateText(cur)}) مسودة غير معتمدة، والعمولات كلها تقديرية. حفظ النسبة من هنا يعتمدها.</Alert>}
@@ -79,7 +79,7 @@ function RateForm({ data, onSaved }: { data: RateInfo; onSaved: () => void }) {
           {canEdit && (
             <>
               <div className="form-grid">
-                <Field label="النسبة % (لكل الشرائح ولكل المواقع)" required htmlFor="com-rate">
+                <Field label="النسبة % من الربح (لكل الشرائح ولكل المواقع)" hint="من الربح: سعر البيع − سعر الشراء الذي يكتبه المندوب، وليست من سعر البيع" required htmlFor="com-rate">
                   <NumberInput id="com-rate" value={rate} onChange={setRate} invalid={!valid} />
                 </Field>
                 <Field label="تُطبَّق" htmlFor="com-from" hint={data.currentMonthFrozen ? 'كشف هذا الشهر معتمد، لذلك تبدأ النسبة من الشهر القادم' : undefined}>
@@ -105,11 +105,11 @@ function RateForm({ data, onSaved }: { data: RateInfo; onSaved: () => void }) {
       <Card title="كيف تُحسب العمولة؟">
         <KV
           rows={[
-            ['مستودع الإمارات', <span key="a">النسبة × (سعر البيع − سعر الشراء). مثال: بيع 100$ وشراء 60$ ⇐ العمولة <b className="ltr">{example(40)}</b></span>],
+            ['مستودع الإمارات', <span key="a">النسبة × (سعر البيع − سعر الشراء). مثال: بيع 100$ وشراء 60$، الربح 40$ ⇐ العمولة <b className="ltr">{example(40)}</b></span>],
             [
               'مستودع الصين',
               deduct ? (
-                <span key="c">النسبة × (سعر البيع − سعر الشراء − الشحن والجمارك والتوصيل). مثال: بيع 100$ وشراء 60$ ومصاريف 15$ ⇐ العمولة <b className="ltr">{example(25)}</b></span>
+                <span key="c">النسبة × (سعر البيع − سعر الشراء − الشحن والجمارك والتوصيل). مثال: بيع 100$ وشراء 60$ ومصاريف 15$، الربح 25$ ⇐ العمولة <b className="ltr">{example(25)}</b></span>
               ) : (
                 'مثل الإمارات: بلا خصم مصاريف'
               ),

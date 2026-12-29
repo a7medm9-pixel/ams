@@ -5,7 +5,8 @@ import { api, downloadUrl, newKey } from '@/ui/api';
 import { AttachmentField, AttachmentLink, AttachmentList, type UploadedFile } from '@/ui/attachments';
 import { OrderPhotos } from '@/ui/item-photos';
 import { FormModal, type FieldDef } from '@/ui/forms';
-import { fmtDate, fmtDateTime, fmtNum, fmtPct, normalizeNumberInput } from '@/ui/format';
+import { purchaseTooLow } from '@/lib/commission-basis';
+import { fmtDate, fmtDateTime, fmtNum, fmtPct, fmtQty, normalizeNumberInput } from '@/ui/format';
 import { useApi, useDisclosure } from '@/ui/hooks';
 import { Icon } from '@/ui/icons';
 import { ActionButton, Alert, Badge, Card, CopyButton, Empty, ErrorState, KV, Loading, MenuButton, Money, PageHead, Phone, Ref, StatusBadge, Tabs } from '@/ui/kit';
@@ -571,13 +572,13 @@ export function OrderDetailView({ id }: { id: string }) {
                 <hr style={{ margin: '.8rem 0' }} />
                 <KV
                   rows={[
-                    ...(fin.commissionCosts
-                      ? ([
-                          ['البيع − سعر الشراء من الموقع', <Money key="cb" v={fin.commissionBeforeCostsUsd} cur="USD" />],
-                          ['خصم الشحن والجمارك والتوصيل', <Money key="cc" v={fin.commissionCosts.totalUsd} cur="USD" />],
-                        ] as [string, ReactNode][])
+                    ['سعر البيع', <Money key="cs" v={fin.netValueUsd} cur="USD" />],
+                    ['− سعر الشراء الذي كتبه المندوب', <Money key="cp" v={fin.commissionPurchaseUsd} cur="USD" />],
+                    ...(fin.commissionCosts ? ([['− الشحن والجمارك والتوصيل', <Money key="cc" v={fin.commissionCosts.totalUsd} cur="USD" />]] as [string, ReactNode][]) : []),
+                    ['= الربح الذي تُحسب منه العمولة', <Money key="cg" v={fin.commissionGpUsd} cur="USD" strong />],
+                    ...(fin.commissionRate != null
+                      ? ([[`عمولة المندوب (${fmtQty(fin.commissionRate * 100, 2)}% من الربح)`, <Money key="cm" v={fin.commissionUsd} cur="USD" strong />]] as [string, ReactNode][])
                       : []),
-                    [fin.commissionCosts ? 'ربح الموظف للعمولة' : 'ربح الموظف للعمولة (البيع − سعر الشراء من الموقع)', <Money key="cg" v={fin.commissionGpUsd} cur="USD" strong />],
                   ]}
                 />
                 {fin.commissionCosts && (Number(fin.commissionCosts.totalUsd) === 0 || fin.commissionCosts.pending > 0 || fin.commissionCosts.shared) && (
@@ -588,6 +589,9 @@ export function OrderDetailView({ id }: { id: string }) {
                         ? `${fmtNum(fin.commissionCosts.pending)} مصروف بانتظار الاعتماد ولم يُخصم بعد.`
                         : 'لم تُسجَّل بعد مصاريف شحن أو جمارك أو توصيل لهذا الطلب، والرقم سينقص بعد تسجيلها.'}
                   </p>
+                )}
+                {purchaseTooLow(Number(fin.netValueUsd), Number(fin.commissionPurchaseUsd)) && (
+                  <p className="small" style={{ color: 'var(--amber-ink)', marginBottom: 0 }}>سعر الشراء المسجّل قليل جداً مقارنة بسعر البيع. راجع الرقم وعملته في بنود الطلب.</p>
                 )}
                 {Number(fin.itemsWithoutSitePrice) > 0 && (
                   <p className="small" style={{ color: 'var(--amber-ink)', marginBottom: 0 }}>{fmtNum(fin.itemsWithoutSitePrice)} بند بلا سعر موقع: تُحسب عمولته على تكلفة الشراء الفعلية.</p>

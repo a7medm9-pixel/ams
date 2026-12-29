@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import {
   approveRun, generateRun, getPolicy, getRun, listPolicies, listRuns, markRunPaid, myCommissions, newPolicyVersion, previewRun,
-  getCommissionRate, retirePolicy, savePolicy, setCommissionRate, simulate, voidRun, approvePolicy, ELIGIBILITY_AR,
+  commissionRateNow, getCommissionRate, retirePolicy, savePolicy, setCommissionRate, simulate, voidRun, approvePolicy, ELIGIBILITY_AR,
 } from '../../finance/commissions';
 import {
   adjustExpense, approveExpense, listExpenseCategories, listExpenses, recordExpense, saveExpenseCategory, updatePendingExpense, voidExpense,
@@ -164,6 +164,10 @@ export const financeRoutes: AnyRoute[] = [
   route({
     method: 'GET', path: '/commission-rate', tag: 'commissions', summary: 'نسبة عمولة المبيعات السارية (كما تظهر في الإعدادات)', auth: 'staff', perm: ['commissions.manage', 'commissions.approve', 'commissions.view_all'],
     handler: async ({ ctx }) => getCommissionRate(ctx),
+  }),
+  route({
+    method: 'GET', path: '/commission-rate/now', tag: 'commissions', summary: 'النسبة التي تُطبَّق على ربح الطلب الجديد (تظهر لمن يدخل الطلب)', auth: 'staff', perm: ['commissions.view_own'],
+    handler: async ({ ctx }) => commissionRateNow(ctx),
   }),
   route({
     method: 'POST', path: '/commission-rate', tag: 'commissions', summary: 'تعديل نسبة عمولة المبيعات من بداية شهر (نسخة سياسة جديدة معتمدة) — تتطلب أيضاً commissions.approve', auth: 'staff', perm: ['commissions.manage'],

@@ -533,8 +533,8 @@ function RunDialog({ id, onClose, onChanged }: { id: string; onClose: () => void
                       <th>النوع</th>
                       <th>الطلب / التوصيلة</th>
                       <th>الشحنة</th>
-                      <th className="end">الأساس</th>
-                      <th className="end">العمولة</th>
+                      <th className="end">الربح</th>
+                      <th className="end">العمولة من الربح</th>
                       <th>ملاحظة</th>
                     </tr>
                   </thead>
@@ -563,8 +563,8 @@ function RunDialog({ id, onClose, onChanged }: { id: string; onClose: () => void
                             '—'
                           )}
                         </td>
-                        <td data-label="الأساس" className="end"><Money v={l.base_usd} cur="USD" /></td>
-                        <td data-label="العمولة" className="end"><Money v={l.amount_usd} cur="USD" sign={l.kind === 'adjustment'} /></td>
+                        <td data-label="الربح" className="end"><Money v={l.base_usd} cur="USD" /></td>
+                        <td data-label="العمولة من الربح" className="end"><Money v={l.amount_usd} cur="USD" sign={l.kind === 'adjustment'} /></td>
                         <td data-label="ملاحظة"><span className="faint" style={{ fontSize: '.8rem' }}>{l.note ?? ''}</span></td>
                       </tr>
                     ))}
@@ -956,11 +956,11 @@ function MinePanel() {
           label={`عمولتي التقديرية — ${me.month}`}
           value={est ? <Money v={est.totalUsd} cur="USD" strong /> : '—'}
           provisional
-          basis={est ? `Gross Profit مؤهل ${est.salesGpUsd}$ — الأرقام تتغيّر حتى تعتمد الإدارة الكشف` : 'لا يوجد ربح مؤهل بعد هذا الشهر حسب شرط الاستحقاق'}
+          basis={est ? `من ربح ${est.salesGpUsd}$ — الأرقام تتغيّر حتى تعتمد الإدارة الكشف` : 'لا يوجد ربح مؤهل بعد هذا الشهر حسب شرط الاستحقاق'}
         />
         {est && (
           <>
-            <KpiCard icon="dollar" label="عمولة المبيعات" value={<Money v={est.salesCommissionUsd} cur="USD" />} basis={est.effectiveRate ? `نسبة فعلية ${pctOf(est.effectiveRate)}` : undefined} provisional />
+            <KpiCard icon="dollar" label="عمولة المبيعات" value={<Money v={est.salesCommissionUsd} cur="USD" />} basis={est.effectiveRate ? `${pctOf(est.effectiveRate)} من الربح ${est.salesGpUsd}$` : undefined} provisional />
             <KpiCard icon="truck" label="عمولة التوصيل" value={<Money v={est.deliveryCommissionUsd} cur="USD" />} provisional />
           </>
         )}
