@@ -1,7 +1,9 @@
 import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
 import { getStaffMe } from '@/server/session';
+import { getDb } from '@/server/db';
 import { getPublicConfig } from '@/server/portal/config';
+import { loadSettings } from '@/server/settings';
 import { safeNext } from '@/lib/safe-next';
 import { STAFF_APP } from '@/lib/staff-app';
 import { LoginFlow, type Step } from './flow';
@@ -19,5 +21,6 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
     initial = me.security.mustChangePassword ? 'password' : me.security.mfaEnrolled ? 'mfa' : 'enroll';
   }
   const cfg = await getPublicConfig();
-  return <LoginFlow next={next} initialStep={initial} company={cfg.name} tagline={cfg.tagline} />;
+  const trustDays = (await loadSettings(await getDb())).get<number>('security.trusted_device_days');
+  return <LoginFlow next={next} initialStep={initial} company={cfg.name} tagline={cfg.tagline} username={me?.user.username ?? ''} trustDays={trustDays} />;
 }

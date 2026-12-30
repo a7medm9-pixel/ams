@@ -146,6 +146,10 @@ export const SETTING_DEFS = [
   def({ key: 'security.lock_minutes', group: 'الأمان', label: 'مدة قفل الحساب (دقائق)', type: 'number', default: 15, schema: z.number().int().min(1).max(1440) }),
   def({ key: 'security.password_min_length', group: 'الأمان', label: 'الحد الأدنى لطول كلمة المرور', type: 'number', default: 10, schema: z.number().int().min(8).max(64) }),
   def({ key: 'security.require_2fa_roles', group: 'الأمان', label: 'أدوار تتطلب المصادقة الثنائية (TOTP)', type: 'list', default: ['admin'], schema: z.array(z.string()) }),
+  def({
+    key: 'security.trusted_device_days', group: 'الأمان', label: 'مدة تذكّر الجهاز بعد رمز التحقق (أيام)',
+    description: 'من يختار «لا تطلب الرمز على هذا الجهاز» يدخل بكلمة المرور وحدها طوال هذه المدة. 0 = يُطلب الرمز عند كل دخول.', type: 'number', default: 30, schema: z.number().int().min(0).max(90),
+  }),
   def({ key: 'uploads.max_mb', group: 'الأمان', label: 'الحد الأقصى لحجم المرفق (MB)', type: 'number', default: 10, schema: z.number().min(1).max(50) }),
 
   // ── notifications ──

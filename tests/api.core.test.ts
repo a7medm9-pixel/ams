@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { duplicateRoutes } from '@/server/api/dispatch';
 import { ROUTES } from '@/server/api/routes';
-import { world, PASSWORD, type World } from './helpers';
+import { makeUser, world, PASSWORD, type World } from './helpers';
 import { Client, anon, clients } from './api-helpers';
 
 let w: World;
@@ -236,5 +236,95 @@ describe('2FA and forced password change gate every business route', () => {
     await k4.login('accountant');
     expect((await k4.post('/auth/2fa/verify', { code: rc })).status).toBe(401);
     await w.db.query("DELETE FROM settings WHERE key = 'security.require_2fa_roles'");
+  });
+
+  it('an account that has a second step cannot replace it with the password alone', async () => {
+    const { totp } = await import('@/server/auth/totp');
+    await makeUser(w.db, 'guarded', ['sales']);
+    const own = new Client(w.db, '10.6.7.1');
+    await own.login('guarded');
+    const begin = await own.post('/auth/2fa/begin');
+    expect((await own.post('/auth/2fa/confirm', { code: totp(begin.data.secret) })).status).toBe(200);
+
+    const thief = new Client(w.db, '10.6.7.2');
+    expect((await thief.login('guarded')).data.next).toBe('mfa');
+    const again = await thief.post('/auth/2fa/begin');
+    expect([again.status, again.json.error!.code]).toEqual([403, 'MFA_REQUIRED']);
+    expect((await thief.get('/config')).status).toBe(403);
+    // the owner's authenticator still works, and after passing the step it may be replaced
+    expect((await thief.post('/auth/2fa/verify', { code: totp(begin.data.secret) })).status).toBe(200);
+    expect((await thief.post('/auth/2fa/begin')).status).toBe(200);
+  });
+
+  it('a remembered device skips the code, never the password, until something changes', async () => {
+    const { totp } = await import('@/server/auth/totp');
+    const { loadSettings } = await import('@/server/settings');
+    const enrolled = async (name: string, ip: string) => {
+      const id = await makeUser(w.db, name, ['sales']);
+      const c = new Client(w.db, ip);
+      await c.login(name);
+      const secret = (await c.post('/auth/2fa/begin')).data.secret as string;
+      expect((await c.post('/auth/2fa/confirm', { code: totp(secret) })).status).toBe(200);
+      return { id, secret, c };
+    };
+    const u = await enrolled('remembered', '10.6.8.1');
+    const other = await enrolled('neighbour', '10.6.8.2');
+    const next = async (c: Client, name = 'remembered', password = PASSWORD) => (await c.login(name, password)).data?.next;
+    const remember = async (c: Client, password = PASSWORD) => {
+      expect(await next(c, 'remembered', password)).toBe('mfa');
+      const r = await c.post('/auth/2fa/verify', { code: totp(u.secret), trustDevice: true });
+      expect(r.status).toBe(200);
+      return r;
+    };
+
+    // not asked for: nothing is remembered
+    const plain = new Client(w.db, '10.6.8.3');
+    await next(plain);
+    expect((await plain.post('/auth/2fa/verify', { code: totp(u.secret) })).data).toMatchObject({ verified: true, trustedUntil: null });
+    expect(plain.jar.has('ams_device')).toBe(false);
+    expect(await next(plain)).toBe('mfa');
+
+    // a wrong code remembers nothing either
+    const phone = new Client(w.db, '10.6.8.4');
+    await next(phone);
+    expect((await phone.post('/auth/2fa/verify', { code: '000000', trustDevice: true })).status).toBe(401);
+    expect(phone.jar.has('ams_device')).toBe(false);
+
+    const r = await remember(phone);
+    expect(r.setCookies.find((c) => c.startsWith('ams_device='))).toMatch(/HttpOnly.*SameSite=Lax/);
+    expect(new Date(r.data.trustedUntil).getTime() - Date.now()).toBeGreaterThan(29.9 * 86_400_000);
+    const token = phone.jar.get('ams_device')!;
+    expect((await w.db.query('SELECT token_hash FROM trusted_devices WHERE user_id = $1', [u.id])).rows.map((x: any) => x.token_hash)).not.toContain(token);
+
+    await phone.post('/auth/logout');
+    expect(await next(phone)).toBe('app');
+    expect((await phone.get('/config')).status).toBe(200);
+    expect((await phone.login('remembered', 'wrong-password-1')).status).toBe(401); // the password is always needed
+    expect(await next(new Client(w.db, '10.6.8.5'))).toBe('mfa'); // another device
+    expect(await next(phone, 'neighbour')).toBe('mfa'); // another account on the same device
+    expect(other.id).not.toBe(u.id);
+
+    // the period ends, also when it is shortened or switched off in the settings
+    await w.db.query("UPDATE trusted_devices SET created_at = now() - interval '8 days' WHERE user_id = $1", [u.id]);
+    expect(await next(phone)).toBe('app');
+    for (const [days, step] of [[7, 'mfa'], [0, 'mfa'], [30, 'app']] as const) {
+      await w.db.query(`INSERT INTO settings(key, value) VALUES ('security.trusted_device_days', $1::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, [JSON.stringify(days)]);
+      expect((await loadSettings(w.db)).get('security.trusted_device_days')).toBe(days);
+      expect(await next(phone)).toBe(step);
+    }
+    await w.db.query("UPDATE trusted_devices SET created_at = now() - interval '31 days' WHERE user_id = $1", [u.id]);
+    expect(await next(phone)).toBe('mfa');
+    await w.db.query("DELETE FROM settings WHERE key = 'security.trusted_device_days'");
+
+    // a new password, set by the person or by the management, forgets every device
+    await w.db.query('DELETE FROM rate_limits');
+    await remember(phone);
+    expect((await phone.post('/auth/password', { current: PASSWORD, next: 'Changed-pass-51' })).status).toBe(200);
+    expect(await next(phone, 'remembered', 'Changed-pass-51')).toBe('mfa');
+    await remember(phone, 'Changed-pass-51');
+    const { resetUserTotp } = await import('@/server/auth/service');
+    await resetUserTotp(w.admin, u.id, 'lost phone');
+    expect((await w.db.query('SELECT 1 FROM trusted_devices WHERE user_id = $1', [u.id])).rowCount).toBe(0);
+    expect(await next(phone, 'remembered', 'Changed-pass-51')).toBe('app'); // this role needs no second step, and none is enrolled now
   });
 });

@@ -126,7 +126,7 @@ export const AUDIT_ACTION: Record<string, string> = {
   'settlement.create': 'تسوية مع مندوب', 'settlement.void': 'إلغاء تسوية', 'shipment.arrive': 'تسجيل وصول شحنة', 'shipment.cancel': 'إلغاء شحنة', 'shipment.close': 'إغلاق شحنة',
   'shipment.confirm': 'تأكيد شحنة', 'shipment.create': 'إنشاء شحنة', 'shipment.depart': 'تسجيل مغادرة شحنة', 'shipment.receive': 'استلام شحنة', 'shipment.remove_packages': 'إخراج طرود من شحنة',
   'shipment.reopen': 'إعادة فتح شحنة', 'supplier_payment.reverse': 'عكس دفعة لمورد', 'task_rule.update': 'تعديل قاعدة مهام', 'user.admin_set_password': 'تعيين كلمة مرور مؤقتة لمستخدم',
-  'user.create': 'إنشاء مستخدم', 'user.reset_2fa': 'تصفير التحقق بخطوتين', 'user.reset_link': 'إنشاء رابط إعادة تعيين كلمة المرور', 'user.set_overrides': 'تعديل استثناءات صلاحيات',
+  'user.create': 'إنشاء مستخدم', 'user.reset_2fa': 'تصفير التحقق بخطوتين', 'user.trust_device': 'تذكّر جهاز بعد رمز التحقق', 'user.reset_link': 'إنشاء رابط إعادة تعيين كلمة المرور', 'user.set_overrides': 'تعديل استثناءات صلاحيات',
   'user.set_roles': 'تعديل أدوار مستخدم', 'user.set_scopes': 'تعديل نطاق بيانات مستخدم',
 };
 /** filter groups for the audit screen: one choice = a comma-separated list of exact actions / prefixes ending with "." (the API accepts both) */

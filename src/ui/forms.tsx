@@ -69,6 +69,10 @@ export function Checkbox({ checked, onChange, label, disabled }: { checked: bool
     </label>
   );
 }
+/** Tells the browser whose password a "new password" form is about, so that it updates the saved one instead of saving it without a name. */
+export function AccountName({ username }: { username: string }) {
+  return <input className="sr-only" type="text" name="username" autoComplete="username" value={username} readOnly tabIndex={-1} aria-hidden="true" />;
+}
 export function DateInput(props: Omit<InputProps, 'type' | 'ltr' | 'num'>) {
   return <TextInput type="date" ltr {...props} />;
 }
@@ -100,6 +104,8 @@ export type FieldDef<V extends Record<string, any> = Record<string, any>> = {
   currencies?: string[];
   maxLength?: number;
   disabled?: boolean;
+  /** password fields: 'current-password' lets the browser fill the saved one (default: a new password) */
+  autoComplete?: string;
 };
 
 export function FormModal<V extends Record<string, any>>({
@@ -222,7 +228,7 @@ function FieldRenderer<V extends Record<string, any>>({ def: f, values, set, err
       control = <TextInput {...common} type="tel" ltr value={v} onChange={(x) => set({ [f.name]: x } as Partial<V>)} />;
       break;
     case 'password':
-      control = <TextInput {...common} type="password" ltr autoComplete="new-password" value={v} onChange={(x) => set({ [f.name]: x } as Partial<V>)} />;
+      control = <TextInput {...common} type="password" ltr autoComplete={f.autoComplete ?? 'new-password'} value={v} onChange={(x) => set({ [f.name]: x } as Partial<V>)} />;
       break;
     case 'checkbox':
       control = <Checkbox checked={!!values[f.name]} disabled={f.disabled} onChange={(x) => set({ [f.name]: x } as Partial<V>)} label={f.label} />;

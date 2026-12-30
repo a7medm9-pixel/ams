@@ -34,6 +34,7 @@ export async function housekeeping(db: Db, now = new Date()): Promise<Record<str
   const del = async (name: string, sql: string, params: unknown[]) => [name, (await db.query(sql, params)).rowCount ?? 0] as const;
   const results = await Promise.all([
     del('sessions', 'DELETE FROM sessions WHERE expires_at < $1 OR (revoked_at IS NOT NULL AND revoked_at < $1)', [days(30)]),
+    del('trusted_devices', 'DELETE FROM trusted_devices WHERE created_at < $1', [days(90)]), // the longest period the setting allows
     del('customer_sessions', 'DELETE FROM customer_sessions WHERE expires_at < $1 OR (revoked_at IS NOT NULL AND revoked_at < $1)', [days(7)]),
     del('otp_challenges', 'DELETE FROM otp_challenges WHERE created_at < $1', [days(2)]),
     del('password_resets', 'DELETE FROM password_resets WHERE expires_at < $1', [days(7)]),

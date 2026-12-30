@@ -1757,7 +1757,7 @@
         "tags": [
           "auth"
         ],
-        "summary": "إكمال الدخول برمز المصادقة الثنائية أو رمز استرداد",
+        "summary": "إكمال الدخول برمز المصادقة الثنائية أو رمز استرداد (مع خيار تذكّر الجهاز)",
         "operationId": "post_auth_2fa_verify",
         "security": [
           {
@@ -1775,6 +1775,9 @@
                     "type": "string",
                     "minLength": 6,
                     "maxLength": 16
+                  },
+                  "trustDevice": {
+                    "type": "boolean"
                   }
                 },
                 "required": [

@@ -1,15 +1,19 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError, errMessage } from '@/ui/api';
-import { Field, TextInput } from '@/ui/forms';
+import { AccountName, Checkbox, Field, TextInput } from '@/ui/forms';
 import { Icon } from '@/ui/icons';
 import { CopyButton, Spinner } from '@/ui/kit';
 
 export type Step = 'credentials' | 'password' | 'enroll' | 'mfa' | 'recovery';
 
-export function LoginFlow({ next, initialStep, company, tagline }: { next: string; initialStep: Step; company: string; tagline: string }) {
+/** "30 يوماً", "7 أيام" */
+const daysText = (n: number) => (n === 1 ? 'يوم واحد' : n === 2 ? 'يومين' : n <= 10 ? `${n} أيام` : `${n} يوماً`);
+
+export function LoginFlow({ next, initialStep, company, tagline, username, trustDays }: { next: string; initialStep: Step; company: string; tagline: string; username: string; trustDays: number }) {
   const [step, setStep] = useState<Step>(initialStep);
   const [pwd, setPwd] = useState(''); // kept only in memory, only to reuse as "current password" in the forced-change step
+  const [user, setUser] = useState(username);
   const [recovery, setRecovery] = useState<string[]>([]);
 
   const enter = () => window.location.assign(next);
@@ -39,11 +43,11 @@ export function LoginFlow({ next, initialStep, company, tagline }: { next: strin
       </div>
       <div className="portal-main">
         <div className="auth-card">
-          {step === 'credentials' && <Credentials onDone={(n, p) => { setPwd(p); route(n); }} tagline={tagline} />}
-          {step === 'password' && <ChangePassword initialCurrent={pwd} onDone={afterPassword} />}
+          {step === 'credentials' && <Credentials onDone={(n, u, p) => { setUser(u); setPwd(p); route(n); }} tagline={tagline} />}
+          {step === 'password' && <ChangePassword username={user} initialCurrent={pwd} onDone={afterPassword} />}
           {step === 'enroll' && <Enroll onDone={(codes) => { setRecovery(codes); setStep('recovery'); }} />}
           {step === 'recovery' && <Recovery codes={recovery} onDone={enter} />}
-          {step === 'mfa' && <Verify onDone={enter} />}
+          {step === 'mfa' && <Verify onDone={enter} trustDays={trustDays} />}
         </div>
       </div>
       <div className="portal-foot">AS GROUP Management System</div>
@@ -51,7 +55,7 @@ export function LoginFlow({ next, initialStep, company, tagline }: { next: strin
   );
 }
 
-function Credentials({ onDone, tagline }: { onDone: (next: string, password: string) => void; tagline: string }) {
+function Credentials({ onDone, tagline }: { onDone: (next: string, username: string, password: string) => void; tagline: string }) {
   const [u, setU] = useState('');
   const [p, setP] = useState('');
   const [show, setShow] = useState(false);
@@ -66,7 +70,7 @@ function Credentials({ onDone, tagline }: { onDone: (next: string, password: str
     setBusy(true);
     try {
       const r = await api.post<{ next: string }>('/auth/login', { username: u.trim(), password: p });
-      onDone(r.next, p);
+      onDone(r.next, u.trim(), p);
     } catch (x) {
       setErr(errMessage(x));
       setWrong(x instanceof ApiError && x.code === 'INVALID_CREDENTIALS');
@@ -74,7 +78,7 @@ function Credentials({ onDone, tagline }: { onDone: (next: string, password: str
     }
   }
   return (
-    <form onSubmit={submit} className="stack" noValidate>
+    <form onSubmit={submit} method="post" className="stack" noValidate>
       <div>
         <h1>تسجيل الدخول</h1>
         <p className="muted" style={{ margin: 0 }}>{tagline || 'أدخل بيانات حسابك للمتابعة'}</p>
@@ -86,11 +90,11 @@ function Credentials({ onDone, tagline }: { onDone: (next: string, password: str
         </div>
       )}
       <Field label="اسم المستخدم" htmlFor="u" required>
-        <TextInput id="u" ltr autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={u} onChange={setU} autoFocus />
+        <TextInput id="u" name="username" ltr autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={u} onChange={setU} autoFocus />
       </Field>
       <Field label="كلمة المرور" htmlFor="p" required>
         <div className="input-group">
-          <TextInput id="p" ltr type={show ? 'text' : 'password'} autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="current-password" value={p} onChange={setP} />
+          <TextInput id="p" name="password" ltr type={show ? 'text' : 'password'} autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="current-password" value={p} onChange={setP} />
           <button type="button" className="btn btn-icon" onClick={() => setShow((s) => !s)} aria-label={show ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'} aria-pressed={show}>
             <Icon name="eye" />
           </button>
@@ -104,7 +108,7 @@ function Credentials({ onDone, tagline }: { onDone: (next: string, password: str
   );
 }
 
-function ChangePassword({ initialCurrent, onDone }: { initialCurrent: string; onDone: () => Promise<void> }) {
+function ChangePassword({ username, initialCurrent, onDone }: { username: string; initialCurrent: string; onDone: () => Promise<void> }) {
   const [cur, setCur] = useState(initialCurrent);
   const [n1, setN1] = useState('');
   const [n2, setN2] = useState('');
@@ -124,11 +128,12 @@ function ChangePassword({ initialCurrent, onDone }: { initialCurrent: string; on
     }
   }
   return (
-    <form onSubmit={submit} className="stack" noValidate>
+    <form onSubmit={submit} method="post" className="stack" noValidate>
       <div>
         <h1>تغيير كلمة المرور</h1>
         <p className="muted" style={{ margin: 0 }}>كلمة المرور الحالية مؤقتة. اختر كلمة مرور خاصة بك للمتابعة.</p>
       </div>
+      <AccountName username={username} />
       {err && <div className="form-error" role="alert">{err}</div>}
       {!initialCurrent && (
         <Field label="كلمة المرور الحالية" htmlFor="cur" required>
@@ -136,10 +141,10 @@ function ChangePassword({ initialCurrent, onDone }: { initialCurrent: string; on
         </Field>
       )}
       <Field label="كلمة المرور الجديدة" htmlFor="n1" required hint="أحرف وأرقام معاً، ولا تحتوي على اسم المستخدم">
-        <TextInput id="n1" ltr type="password" autoComplete="new-password" value={n1} onChange={setN1} autoFocus />
+        <TextInput id="n1" name="new-password" ltr type="password" autoComplete="new-password" value={n1} onChange={setN1} autoFocus />
       </Field>
       <Field label="تأكيد كلمة المرور الجديدة" htmlFor="n2" required>
-        <TextInput id="n2" ltr type="password" autoComplete="new-password" value={n2} onChange={setN2} />
+        <TextInput id="n2" name="new-password-again" ltr type="password" autoComplete="new-password" value={n2} onChange={setN2} />
       </Field>
       <button className="btn btn-primary btn-lg btn-block" disabled={busy}>
         {busy && <Spinner size={18} />} حفظ ومتابعة
@@ -227,8 +232,9 @@ function Recovery({ codes, onDone }: { codes: string[]; onDone: () => void }) {
   );
 }
 
-function Verify({ onDone }: { onDone: () => void }) {
+function Verify({ onDone, trustDays }: { onDone: () => void; trustDays: number }) {
   const [code, setCode] = useState('');
+  const [trust, setTrust] = useState(false);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   async function submit(e: React.FormEvent) {
@@ -236,7 +242,7 @@ function Verify({ onDone }: { onDone: () => void }) {
     setErr('');
     setBusy(true);
     try {
-      await api.post('/auth/2fa/verify', { code: code.trim() });
+      await api.post('/auth/2fa/verify', { code: code.trim(), trustDevice: trust });
       onDone();
     } catch (x) {
       setErr(errMessage(x));
@@ -253,6 +259,12 @@ function Verify({ onDone }: { onDone: () => void }) {
       <Field label="رمز التحقق" htmlFor="v" required>
         <TextInput id="v" className="otp-input" inputMode="text" autoComplete="one-time-code" maxLength={16} value={code} onChange={setCode} autoFocus />
       </Field>
+      {trustDays > 0 && (
+        <div>
+          <Checkbox checked={trust} onChange={setTrust} label={`لا تطلب الرمز على هذا الجهاز لمدة ${daysText(trustDays)}`} />
+          <p className="small muted" style={{ margin: '.25rem 0 0' }}>تبقى كلمة المرور مطلوبة. لا تختر هذا على جهاز يستخدمه غيرك.</p>
+        </div>
+      )}
       <button className="btn btn-primary btn-lg btn-block" disabled={busy || code.trim().length < 6}>
         {busy && <Spinner size={18} />} تحقق
       </button>

@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api } from './api';
-import { FormModal } from './forms';
+import { AccountName, FormModal } from './forms';
 import { useApi, useDebounced, useOnClickOutside } from './hooks';
 import { Icon, type IconName } from './icons';
 import { InstallReminder, InstallSteps, useInstall } from './install';
@@ -265,9 +265,9 @@ export function Shell({ children }: { children: ReactNode }) {
       <FormModal
         open={pw}
         title="تغيير كلمة المرور"
-        description="بعد التغيير تُنهى جلساتك الأخرى على بقية الأجهزة."
+        description={<>بعد التغيير تُنهى جلساتك الأخرى على بقية الأجهزة، ويُطلب رمز التحقق من جديد على الأجهزة التي تذكّرها النظام.<AccountName username={s.user.username} /></>}
         fields={[
-          { name: 'current', label: 'كلمة المرور الحالية', type: 'password', required: true },
+          { name: 'current', label: 'كلمة المرور الحالية', type: 'password', required: true, autoComplete: 'current-password' },
           { name: 'next', label: 'كلمة المرور الجديدة', type: 'password', required: true, hint: 'أحرف وأرقام، ولا تقل عن الحد الأدنى المحدد في سياسة الأمان' },
           { name: 'again', label: 'تأكيد كلمة المرور الجديدة', type: 'password', required: true },
         ]}

@@ -36,7 +36,7 @@
 | GET | `/api/v1/config` | إعدادات العرض للشاشات | staff | — |
 | POST | `/api/v1/auth/2fa/begin` | بدء تفعيل المصادقة الثنائية (يعيد السر ورابط otpauth) | staff_setup | — |
 | POST | `/api/v1/auth/2fa/confirm` | تأكيد التفعيل برمز من التطبيق (يعيد رموز الاسترداد مرة واحدة) | staff_setup | — |
-| POST | `/api/v1/auth/2fa/verify` | إكمال الدخول برمز المصادقة الثنائية أو رمز استرداد | staff_setup | — |
+| POST | `/api/v1/auth/2fa/verify` | إكمال الدخول برمز المصادقة الثنائية أو رمز استرداد (مع خيار تذكّر الجهاز) | staff_setup | — |
 | POST | `/api/v1/auth/password` | تغيير كلمة المرور (ينهي بقية الجلسات) | staff_setup | — |
 | POST | `/api/v1/auth/reset-password` | تعيين كلمة مرور جديدة برابط الاستعادة الذي أصدرته الإدارة | public | — |
 

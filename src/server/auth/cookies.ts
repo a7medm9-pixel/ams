@@ -4,6 +4,8 @@ const secure = () => config.appUrl.startsWith('https://');
 
 /** `__Host-` prefix (Secure, Path=/, no Domain) when served over HTTPS. */
 export const sessionCookieName = () => (secure() ? '__Host-ams_session' : 'ams_session');
+/** a browser remembered after the second sign-in step; it survives signing out */
+export const deviceCookieName = () => (secure() ? '__Host-ams_device' : 'ams_device');
 export const customerCookieName = () => (secure() ? '__Host-ams_cust' : 'ams_cust');
 
 export function parseCookies(header: string | null | undefined): Record<string, string> {

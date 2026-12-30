@@ -60,13 +60,15 @@ export async function authenticate(db: Db | Queryable, token: string | undefined
 export interface LoginResult {
   token: string;
   expiresAt: Date;
+  /** the second step is still to be done for this session (false on a remembered device) */
   mfaRequired: boolean;
   mfaEnrolled: boolean;
   mustChangePassword: boolean;
   user: { id: string; username: string; fullName: string };
 }
 
-export async function login(ctx: Ctx, input: { username: string; password: string }): Promise<LoginResult> {
+/** `deviceToken`: what this browser kept from an earlier sign-in where the person asked not to be asked for the code again. */
+export async function login(ctx: Ctx, input: { username: string; password: string }, deviceToken?: string | null): Promise<LoginResult> {
   const username = input.username.trim().toLowerCase();
   const now = ctx.now();
   const s = await loadSettings(ctx.db);
@@ -113,7 +115,8 @@ export async function login(ctx: Ctx, input: { username: string; password: strin
   const token = randomToken(32);
   const expiresAt = new Date(now.getTime() + s.get<number>('security.session_hours') * 3600_000);
   const roles = (await ctx.db.query<{ key: string }>('SELECT r.key FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = $1', [user.id])).rows.map((r) => r.key);
-  const mfaRequired = user.totp_enabled || roles.some((r) => s.get<string[]>('security.require_2fa_roles').includes(r));
+  const trusted = user.totp_enabled && (await onTrustedDevice(ctx.db, user.id, deviceToken, s.get<number>('security.trusted_device_days'), now));
+  const mfaRequired = !trusted && (user.totp_enabled || roles.some((r) => s.get<string[]>('security.require_2fa_roles').includes(r)));
   await ctx.db.tx(async (tx) => {
     await tx.query(
       `INSERT INTO sessions(user_id, token_hash, mfa_verified, ip, user_agent, created_at, last_seen_at, expires_at)
@@ -134,8 +137,19 @@ export async function logout(db: Db, token: string | undefined | null) {
   await db.query('UPDATE sessions SET revoked_at = now() WHERE token_hash = $1 AND revoked_at IS NULL', [sha256Hex(token)]);
 }
 
+/** Signs the user out everywhere; remembered devices are forgotten too, so the code is asked for again on every one of them. */
 export async function revokeUserSessions(q: Queryable, userId: string, exceptTokenHash?: string) {
   await q.query('UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL AND ($2::text IS NULL OR token_hash <> $2)', [userId, exceptTokenHash ?? null]);
+  await q.query('DELETE FROM trusted_devices WHERE user_id = $1', [userId]);
+}
+
+/** True when this browser was remembered for this very user and the period has not passed (a shorter setting applies at once). */
+async function onTrustedDevice(q: Queryable, userId: string, token: string | null | undefined, days: number, now: Date): Promise<boolean> {
+  if (!token || days <= 0) return false;
+  const r = await q.query('UPDATE trusted_devices SET last_used_at = $3 WHERE token_hash = $1 AND user_id = $2 AND created_at > $4', [
+    sha256Hex(token), userId, now, new Date(now.getTime() - days * 86_400_000),
+  ]);
+  return (r.rowCount ?? 0) > 0;
 }
 
 // ───────────────────────── second factor ─────────────────────────
@@ -146,6 +160,9 @@ function newRecoveryCodes(): { plain: string[]; hashes: string[] } {
 
 export async function beginTotpEnrollment(ctx: Ctx) {
   const a = requireActor(ctx);
+  // an account that already has a second step may only replace it after passing it
+  const cur = (await ctx.db.query<{ totp_enabled: boolean }>('SELECT totp_enabled FROM users WHERE id = $1', [a.id])).rows[0];
+  if (cur?.totp_enabled && !a.mfaVerified) throw new AppError('MFA_REQUIRED', 'أدخل رمز المصادقة الثنائية لإكمال الدخول', 403, { enrolled: true });
   const secret = generateTotpSecret();
   await ctx.db.query('UPDATE users SET totp_secret_enc = $2, totp_enabled = false WHERE id = $1', [a.id, encryptSecret(secret, 'totp')]);
   const s = await loadSettings(ctx.db);
@@ -161,12 +178,16 @@ export async function confirmTotpEnrollment(ctx: Ctx, sessionToken: string, code
   await ctx.db.tx(async (tx) => {
     await tx.query('UPDATE users SET totp_enabled = true, recovery_codes = $2::jsonb WHERE id = $1', [a.id, JSON.stringify(rc.hashes)]);
     await tx.query('UPDATE sessions SET mfa_verified = true WHERE token_hash = $1', [sha256Hex(sessionToken)]);
+    await tx.query('DELETE FROM trusted_devices WHERE user_id = $1', [a.id]);
   });
   return { recoveryCodes: rc.plain };
 }
 
-/** Completes login for an enrolled user: a TOTP code or a one-time recovery code. */
-export async function verifySessionMfa(ctx: Ctx, sessionToken: string, code: string) {
+/**
+ * Completes login for an enrolled user: a TOTP code or a one-time recovery code. With `trustDevice` the browser gets a token that stands
+ * for the code (not for the password) at its next sign-ins, for the period set in the settings.
+ */
+export async function verifySessionMfa(ctx: Ctx, sessionToken: string, code: string, trustDevice = false): Promise<{ deviceToken: string; expiresAt: Date } | null> {
   const a = requireActor(ctx);
   const row = (await ctx.db.query<{ totp_secret_enc: string | null; totp_enabled: boolean; recovery_codes: string[] }>(
     'SELECT totp_secret_enc, totp_enabled, recovery_codes FROM users WHERE id = $1', [a.id])).rows[0];
@@ -185,6 +206,15 @@ export async function verifySessionMfa(ctx: Ctx, sessionToken: string, code: str
     throw new AppError('INVALID_CODE', 'رمز التحقق غير صحيح', 401);
   }
   await ctx.db.query('UPDATE sessions SET mfa_verified = true WHERE token_hash = $1', [sha256Hex(sessionToken)]);
+  const days = trustDevice ? (await loadSettings(ctx.db)).get<number>('security.trusted_device_days') : 0;
+  if (days <= 0) return null;
+  const deviceToken = randomToken(32);
+  const now = ctx.now();
+  await inTx(ctx, async (tx, c) => {
+    await tx.query('INSERT INTO trusted_devices(user_id, token_hash, ip, user_agent, created_at, last_used_at) VALUES ($1,$2,$3,$4,$5,$5)', [a.id, sha256Hex(deviceToken), ctx.ip ?? null, ctx.userAgent ?? null, now]);
+    await audit(c, { action: 'user.trust_device', entityType: 'users', entityId: a.id, after: { days } });
+  });
+  return { deviceToken, expiresAt: new Date(now.getTime() + days * 86_400_000) };
 }
 
 export async function resetUserTotp(ctx: Ctx, userId: string, reason: string) {

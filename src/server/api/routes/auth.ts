@@ -2,7 +2,7 @@ import { z } from 'zod';
 import {
   beginTotpEnrollment, changeOwnPassword, confirmTotpEnrollment, consumePasswordReset, login, logout, verifySessionMfa,
 } from '../../auth/service';
-import { clearCookieHeader, parseCookies, sessionCookieName, setCookieHeader } from '../../auth/cookies';
+import { clearCookieHeader, deviceCookieName, parseCookies, sessionCookieName, setCookieHeader } from '../../auth/cookies';
 import { unauthorized } from '../../errors';
 import { enforce } from '../../ratelimit';
 import { qrSvg } from '../../pdf/barcode';
@@ -18,9 +18,10 @@ export const authRoutes: AnyRoute[] = [
     input: body({ username: str(64).min(1), password: z.string().min(1).max(256) }),
     rate: { bucket: 'auth-login', limit: 30, windowSec: 600, by: 'ip' },
     handler: async ({ ctx, input, req }) => {
-      const r = await login(ctx, input);
+      const jar = parseCookies(req.headers.get('cookie'));
+      const r = await login(ctx, input, jar[deviceCookieName()]);
       // a previous session on this browser is closed (no stale sessions pile up)
-      await logout(ctx.db, parseCookies(req.headers.get('cookie'))[sessionCookieName()]);
+      await logout(ctx.db, jar[sessionCookieName()]);
       const next = r.mustChangePassword ? 'change_password' : r.mfaRequired ? (r.mfaEnrolled ? 'mfa' : 'enroll_mfa') : 'app';
       return new Reply(
         { user: r.user, next, mfaRequired: r.mfaRequired, mfaEnrolled: r.mfaEnrolled, mustChangePassword: r.mustChangePassword, expiresAt: r.expiresAt },
@@ -64,12 +65,12 @@ export const authRoutes: AnyRoute[] = [
   }),
 
   route({
-    method: 'POST', path: '/auth/2fa/verify', tag: 'auth', summary: 'إكمال الدخول برمز المصادقة الثنائية أو رمز استرداد', auth: 'staff_setup',
-    input: body({ code: z.string().trim().min(6).max(16) }),
+    method: 'POST', path: '/auth/2fa/verify', tag: 'auth', summary: 'إكمال الدخول برمز المصادقة الثنائية أو رمز استرداد (مع خيار تذكّر الجهاز)', auth: 'staff_setup',
+    input: body({ code: z.string().trim().min(6).max(16), trustDevice: z.boolean().optional() }),
     rate: { bucket: 'auth-2fa-verify', limit: 10, windowSec: 600, by: 'user' },
     handler: async ({ ctx, input, token }) => {
-      await verifySessionMfa(ctx, token!, input.code);
-      return { verified: true };
+      const d = await verifySessionMfa(ctx, token!, input.code, input.trustDevice);
+      return new Reply({ verified: true, trustedUntil: d?.expiresAt ?? null }, d ? { cookies: [setCookieHeader(deviceCookieName(), d.deviceToken, d.expiresAt)] } : {});
     },
   }),
 
