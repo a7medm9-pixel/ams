@@ -7,7 +7,7 @@ import { Field, FormModal, NumberInput, Select, useMutation, type FieldDef } fro
 import { dayToInstant, fmtDate, fmtNum, instantToDay, normalizeNumberInput } from '@/ui/format';
 import { useApi, useDisclosure, useUrlParams } from '@/ui/hooks';
 import { Icon } from '@/ui/icons';
-import { Alert, Badge, Card, Empty, ErrorState, KV, Loading, MenuButton, Money, PageHead, Ref, StatusBadge, Tabs, cx } from '@/ui/kit';
+import { Alert, Badge, Card, Empty, ErrorState, KV, Loading, MenuButton, Money, PageHead, ProductLink, Ref, StatusBadge, Tabs, cx } from '@/ui/kit';
 import { COUNTRY, PAYMENT_METHOD, PURCHASE_STATUS, flag, label, optionsOf } from '@/ui/labels';
 import { Modal, useConfirm } from '@/ui/modal';
 import { useSupplierOptions, useWarehouseOptions } from '@/ui/refs';
@@ -117,7 +117,7 @@ function QueueTab({ onRecorded }: { onRecorded: () => void }) {
                   <td><input type="checkbox" aria-label={`تحديد ${r.name}`} checked={sel.has(r.order_item_id)} onChange={() => toggle(r.order_item_id)} /></td>
                   <td data-label="البند">
                     <strong>{r.name}</strong>
-                    <div className="small">{r.url ? <a href={r.url} target="_blank" rel="noopener noreferrer"><Icon name="link" size={13} /> فتح رابط المنتج</a> : <span className="faint">بلا رابط للمنتج</span>}</div>
+                    <div className="small"><ProductLink url={r.url} /></div>
                     {r.purchased > 0 && <div className="small muted">سبق شراء {fmtNum(r.purchased)} من {fmtNum(r.active_qty)}</div>}
                   </td>
                   <td data-label="الطلب">

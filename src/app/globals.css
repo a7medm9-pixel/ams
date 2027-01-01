@@ -466,6 +466,10 @@ pre.json { background: #0f1b2b; color: #d7e3f4; padding: .8rem; border-radius: 1
 .menu-item.muted { cursor: default; }
 @media (max-width: 720px) { .item-row.order-new { grid-template-columns: 1fr 1fr; } .item-row.order-new > :nth-child(5) { grid-column: 1 / -1; grid-row: 4; } .item-row.order-new > :nth-child(6) { justify-self: end; align-self: end; } }
 
+/* easy to hit with a thumb, without pushing the lines apart on a desktop */
+.product-link { display: inline-block; white-space: nowrap; }
+@media (max-width: 720px) { .product-link { padding: .45rem 0; } }
+
 /* warehouse cards */
 .wh-card { position: relative; display: block; text-align: start; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-1); padding: 1rem 1.1rem; font: inherit; color: var(--text); cursor: pointer; }
 .wh-card:hover { border-color: var(--gold); }

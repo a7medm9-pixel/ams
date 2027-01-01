@@ -546,7 +546,7 @@ export async function getPackage(ctx: Ctx, id: string) {
   if (!p || (!canSeeWarehouse(ctx, p.warehouse_id) && !can(ctx.actor, 'shipments.view'))) throw notFound('الطرد');
   const items = (
     await q.query<any>(
-      `SELECT pi.id, pi.order_item_id, pi.qty, pi.qty_delivered, pi.qty_returned, pi.qty_lost, pi.qty_missing, pi.qty_damaged, oi.name, o.id AS order_id, o.ref AS order_ref, c.full_name AS customer_name
+      `SELECT pi.id, pi.order_item_id, pi.qty, pi.qty_delivered, pi.qty_returned, pi.qty_lost, pi.qty_missing, pi.qty_damaged, oi.name, oi.url, o.id AS order_id, o.ref AS order_ref, c.full_name AS customer_name
          FROM package_items pi JOIN order_items oi ON oi.id = pi.order_item_id JOIN orders o ON o.id = oi.order_id JOIN customers c ON c.id = o.customer_id WHERE pi.package_id = $1 ORDER BY o.ref, oi.position`,
       [id],
     )
@@ -596,8 +596,8 @@ export async function expectedReceipts(ctx: Ctx, f: { q?: string; warehouseId?: 
   ).rows;
   if (!purchases.length) return [];
   const lines = (
-    await q.query<{ purchase_id: string; order_item_id: string; name: string; order_ref: string; remaining: number }>(
-      `SELECT pi.purchase_id, pi.order_item_id, oi.name, o.ref AS order_ref, (pi.qty - pi.qty_received)::int AS remaining
+    await q.query<{ purchase_id: string; order_item_id: string; name: string; url: string | null; order_ref: string; remaining: number }>(
+      `SELECT pi.purchase_id, pi.order_item_id, oi.name, oi.url, o.ref AS order_ref, (pi.qty - pi.qty_received)::int AS remaining
          FROM purchase_items pi JOIN order_items oi ON oi.id = pi.order_item_id JOIN orders o ON o.id = oi.order_id
         WHERE pi.purchase_id = ANY($1::uuid[]) AND NOT pi.cancelled AND pi.qty > pi.qty_received ORDER BY o.ref, oi.position`,
       [purchases.map((x) => x.id)],
@@ -606,7 +606,7 @@ export async function expectedReceipts(ctx: Ctx, f: { q?: string; warehouseId?: 
   return purchases.map((x) => ({
     purchaseId: x.id, ref: x.ref, status: x.status, supplierName: x.supplier_name, supplierTrackingRef: x.supplier_tracking_ref, supplierOrderRef: x.supplier_order_ref,
     expectedArrivalAt: x.expected_arrival_at, destinationWarehouseId: x.destination_warehouse_id,
-    items: lines.filter((l) => l.purchase_id === x.id).map((l) => ({ orderItemId: l.order_item_id, name: l.name, orderRef: l.order_ref, remaining: l.remaining })),
+    items: lines.filter((l) => l.purchase_id === x.id).map((l) => ({ orderItemId: l.order_item_id, name: l.name, url: l.url, orderRef: l.order_ref, remaining: l.remaining })),
   }));
 }
 

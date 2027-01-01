@@ -75,6 +75,8 @@ async function syncPurchaseStatus(tx: Tx, purchaseIds: Iterable<string>) {
 export interface ExpectedItem {
   orderItemId: string;
   name: string;
+  /** the product page, to compare the picture there with the piece in hand */
+  url: string | null;
   orderId: string;
   orderRef: string;
   shippingMethod: 'fast' | 'slow';
@@ -101,7 +103,7 @@ export async function expectedItems(ctx: Ctx, f: { q?: string; warehouseId?: str
   const rows = (
     await reader(ctx).query<any>(
       `SELECT * FROM (
-         SELECT oi.id AS order_item_id, oi.name, o.id AS order_id, o.ref AS order_ref, o.shipping_method, o.purchase_country, oi.position,
+         SELECT oi.id AS order_item_id, oi.name, oi.url, o.id AS order_id, o.ref AS order_ref, o.shipping_method, o.purchase_country, oi.position,
                 b.remaining, false AS customer_owned, b.purchase_refs, b.supplier_names, b.tracking_refs,
                 concat_ws(', ', oi.supplier_order_ref, b.supplier_order_refs) AS supplier_order_refs, b.expected_at
            FROM (SELECT pi.order_item_id, SUM(pi.qty - pi.qty_received)::int AS remaining,
@@ -115,7 +117,7 @@ export async function expectedItems(ctx: Ctx, f: { q?: string; warehouseId?: str
            JOIN order_items oi ON oi.id = b.order_item_id JOIN orders o ON o.id = oi.order_id
           WHERE o.cancelled_at IS NULL
          UNION ALL
-         SELECT oi.id, oi.name, o.id, o.ref, o.shipping_method, o.purchase_country, oi.position,
+         SELECT oi.id, oi.name, oi.url, o.id, o.ref, o.shipping_method, o.purchase_country, oi.position,
                 (oi.qty - oi.qty_cancelled - oi.qty_returned
                   - COALESCE((SELECT SUM(r.qty - r.qty_voided) FROM item_receipts r WHERE r.order_item_id = oi.id), 0)
                   - COALESCE((SELECT SUM(pi.qty - pi.qty_lost) FROM package_items pi JOIN packages p ON p.id = pi.package_id
@@ -131,7 +133,7 @@ export async function expectedItems(ctx: Ctx, f: { q?: string; warehouseId?: str
     )
   ).rows;
   return rows.map((r) => ({
-    orderItemId: r.order_item_id, name: r.name, orderId: r.order_id, orderRef: r.order_ref, shippingMethod: r.shipping_method, purchaseCountry: r.purchase_country,
+    orderItemId: r.order_item_id, name: r.name, url: r.url, orderId: r.order_id, orderRef: r.order_ref, shippingMethod: r.shipping_method, purchaseCountry: r.purchase_country,
     remaining: r.remaining, customerOwned: r.customer_owned, purchaseRefs: r.purchase_refs, supplierNames: r.supplier_names, trackingRefs: r.tracking_refs,
     supplierOrderRefs: r.supplier_order_refs || null, expectedArrivalAt: r.expected_at,
   }));
@@ -232,6 +234,7 @@ export async function receiveItems(ctx: Ctx, input: ReceiveItemsInput) {
 export interface StockRow {
   orderItemId: string;
   name: string;
+  url: string | null;
   orderId: string;
   orderRef: string;
   orderCancelled: boolean;
@@ -259,20 +262,20 @@ export async function listStock(ctx: Ctx, f: { warehouseId?: string | null; q?: 
   }
   const rows = (
     await reader(ctx).query<any>(
-      `SELECT r.order_item_id, oi.name, o.id AS order_id, o.ref AS order_ref, (o.cancelled_at IS NOT NULL) AS order_cancelled, o.shipping_method, o.delivery_governorate,
+      `SELECT r.order_item_id, oi.name, oi.url, o.id AS order_id, o.ref AS order_ref, (o.cancelled_at IS NOT NULL) AS order_cancelled, o.shipping_method, o.delivery_governorate,
               r.warehouse_id, wh.name AS warehouse_name, SUM(r.qty - r.qty_packed - r.qty_voided)::int AS qty, bool_or(r.is_damaged) AS is_damaged,
               string_agg(DISTINCT r.supplier_tracking_ref, ', ') AS tracking_refs, MIN(r.received_at) AS received_at, MIN(oi.position) AS position,
               (SELECT count(*) FROM item_photos ip WHERE ip.order_item_id = r.order_item_id AND ip.removed_at IS NULL)::int AS photos
          FROM item_receipts r JOIN order_items oi ON oi.id = r.order_item_id JOIN orders o ON o.id = oi.order_id JOIN warehouses wh ON wh.id = r.warehouse_id
          ${w.sql}
-        GROUP BY r.order_item_id, oi.name, o.id, o.ref, o.cancelled_at, o.shipping_method, o.delivery_governorate, r.warehouse_id, wh.name
+        GROUP BY r.order_item_id, oi.name, oi.url, o.id, o.ref, o.cancelled_at, o.shipping_method, o.delivery_governorate, r.warehouse_id, wh.name
         ORDER BY MIN(r.received_at), o.ref, MIN(oi.position)
         LIMIT 1000`,
       w.params,
     )
   ).rows;
   return rows.map((r) => ({
-    orderItemId: r.order_item_id, name: r.name, orderId: r.order_id, orderRef: r.order_ref, orderCancelled: r.order_cancelled, shippingMethod: r.shipping_method,
+    orderItemId: r.order_item_id, name: r.name, url: r.url, orderId: r.order_id, orderRef: r.order_ref, orderCancelled: r.order_cancelled, shippingMethod: r.shipping_method,
     governorate: r.delivery_governorate, warehouseId: r.warehouse_id, warehouseName: r.warehouse_name, qty: r.qty, isDamaged: r.is_damaged, trackingRefs: r.tracking_refs,
     receivedAt: r.received_at, photos: r.photos,
   }));

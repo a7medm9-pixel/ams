@@ -353,3 +353,9 @@ export function Pager({ page, pages, total, pageSize, onPage }: { page: number; 
     </div>
   );
 }
+
+/** The page of the product in the shop, where the team compares the picture with the piece — or a note that the order has no link. */
+export function ProductLink({ url }: { url: string | null | undefined }) {
+  if (!url) return <span className="faint">بلا رابط للمنتج</span>;
+  return <a href={url} target="_blank" rel="noopener noreferrer" className="product-link"><Icon name="link" size={13} /> فتح رابط المنتج</a>;
+}

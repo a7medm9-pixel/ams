@@ -9,7 +9,7 @@ import { FormModal, NumberInput, TextInput, useMutation, type FieldDef } from '@
 import { fmtDate, fmtDateTime, fmtNum, normalizeNumberInput } from '@/ui/format';
 import { useApi, useDebounced, useDisclosure, useUrlParams } from '@/ui/hooks';
 import { Icon } from '@/ui/icons';
-import { Alert, Badge, Card, Empty, ErrorState, KV, Loading, MenuButton, PageHead, Ref, RefList, StatusBadge, Tabs } from '@/ui/kit';
+import { Alert, Badge, Card, Empty, ErrorState, KV, Loading, MenuButton, PageHead, ProductLink, Ref, RefList, StatusBadge, Tabs } from '@/ui/kit';
 import { MOVEMENT_TYPE, PACKAGE_STATUS, PURCHASE_STATUS, SHIPPING_METHOD, SHIPPING_METHOD_LONG, label, optionsOf } from '@/ui/labels';
 import { Modal, useConfirm } from '@/ui/modal';
 import { CameraScanDialog, openLabels } from '@/ui/scan';
@@ -25,7 +25,7 @@ interface PackageRow {
 }
 interface Expected {
   purchaseId: string; ref: string; status: string; supplierName: string | null; supplierTrackingRef: string | null; supplierOrderRef: string | null; expectedArrivalAt: string | null;
-  destinationWarehouseId: string | null; items: { orderItemId: string; name: string; orderRef: string; remaining: number }[];
+  destinationWarehouseId: string | null; items: { orderItemId: string; name: string; url: string | null; orderRef: string; remaining: number }[];
 }
 
 /** Statuses a person may move a package to by hand/scan. Delivery states belong to the courier flow; "lost" and "cancelled" have their own guarded actions. */
@@ -232,7 +232,7 @@ function ExpectedPicker({ trackingRef, warehouseId, purchaseId, qty, onChange }:
             <tbody>
               {chosen.items.map((i) => (
                 <tr key={i.orderItemId}>
-                  <td data-label="البند">{i.name}</td>
+                  <td data-label="البند"><div>{i.name}<div className="small"><ProductLink url={i.url} /></div></div></td>
                   <td data-label="الطلب"><Ref>{i.orderRef}</Ref></td>
                   <td data-label="المتبقي" className="end num">{fmtNum(i.remaining)}</td>
                   <td data-label="وصل"><NumberInput aria-label={`الكمية الواصلة من ${i.name}`} value={qty[i.orderItemId] ?? '0'} onChange={(v) => onChange({ purchaseId, qty: { ...qty, [i.orderItemId]: v } })} /></td>
@@ -256,11 +256,11 @@ const num = (v: unknown) => (v === '' || v === undefined || v === null ? null : 
 
 // ───────────────────────────── receive items / pack cartons ─────────────────────────────
 interface ExpectedItem {
-  orderItemId: string; name: string; orderId: string; orderRef: string; shippingMethod: string; remaining: number; customerOwned: boolean;
+  orderItemId: string; name: string; url: string | null; orderId: string; orderRef: string; shippingMethod: string; remaining: number; customerOwned: boolean;
   purchaseRefs: string | null; supplierNames: string | null; trackingRefs: string | null; supplierOrderRefs: string | null; expectedArrivalAt: string | null;
 }
 interface StockRow {
-  orderItemId: string; name: string; orderId: string; orderRef: string; orderCancelled: boolean; shippingMethod: string; governorate: string | null;
+  orderItemId: string; name: string; url: string | null; orderId: string; orderRef: string; orderCancelled: boolean; shippingMethod: string; governorate: string | null;
   warehouseId: string; warehouseName: string; qty: number; isDamaged: boolean; trackingRefs: string | null; receivedAt: string; photos: number;
 }
 
@@ -378,10 +378,13 @@ function ReceiveTab({ onReceived }: { onReceived: () => void }) {
                 <tr key={r.orderItemId} style={sel.has(r.orderItemId) ? { background: 'var(--gold-soft)' } : undefined}>
                   <td><input type="checkbox" aria-label={`تحديد ${r.name}`} checked={sel.has(r.orderItemId)} onChange={() => setSel((p) => toggleIn(p, r.orderItemId))} /></td>
                   <td data-label="البند">
-                    <strong>{r.name}</strong>
-                    <div className="small muted">
-                      {label(SHIPPING_METHOD_LONG, r.shippingMethod)}
-                      {r.customerOwned && <> · <Badge tone="violet" plain>بضاعة العميل</Badge></>}
+                    <div>
+                      <strong>{r.name}</strong>
+                      <div className="small muted">
+                        {label(SHIPPING_METHOD_LONG, r.shippingMethod)}
+                        {r.customerOwned && <> · <Badge tone="violet" plain>بضاعة العميل</Badge></>}
+                      </div>
+                      <div className="small"><ProductLink url={r.url} /></div>
                     </div>
                   </td>
                   <td data-label="الطلب"><Ref>{r.orderRef}</Ref></td>
@@ -432,6 +435,7 @@ function ReceiveTab({ onReceived }: { onReceived: () => void }) {
           footer={<button type="button" className="btn btn-primary" onClick={() => setPhotoRow(null)}>تم</button>}
         >
           <div className="stack-sm">
+            <div><ProductLink url={photoRow.url} /></div>
             <div className="muted small">صوّر القطع بعد فتح الطرد. تُحفظ الصور مع الاستلام وتظهر للعميل في صفحة تتبع طلبه (لهذا البند فقط).</div>
             <PhotoButtons
               onUploaded={(f) => {
@@ -512,10 +516,13 @@ function StockTab({ onPacked, onOpenCarton }: { onPacked: () => void; onOpenCart
                 <tr key={key(r)} style={sel.has(key(r)) ? { background: 'var(--gold-soft)' } : undefined}>
                   <td><input type="checkbox" aria-label={`تحديد ${r.name}`} checked={sel.has(key(r))} onChange={() => setSel((p) => toggleIn(p, key(r)))} /></td>
                   <td data-label="البند">
-                    <strong>{r.name}</strong>
-                    {r.isDamaged && <> <Badge tone="red" plain>تالف</Badge></>}
-                    {r.orderCancelled && <> <Badge tone="red">الطلب ملغي</Badge></>}
-                    {warehouses.length > 1 && <div className="small muted">{r.warehouseName}</div>}
+                    <div>
+                      <strong>{r.name}</strong>
+                      {r.isDamaged && <> <Badge tone="red" plain>تالف</Badge></>}
+                      {r.orderCancelled && <> <Badge tone="red">الطلب ملغي</Badge></>}
+                      {warehouses.length > 1 && <div className="small muted">{r.warehouseName}</div>}
+                      <div className="small"><ProductLink url={r.url} /></div>
+                    </div>
                   </td>
                   <td data-label="الطلب">
                     <button type="button" className="link-btn" title="تحديد كل بنود هذا الطلب" onClick={() => selectOrder(r.orderId)}><Ref>{r.orderRef}</Ref></button>
@@ -574,6 +581,7 @@ function StockTab({ onPacked, onOpenCarton }: { onPacked: () => void; onOpenCart
         <ItemPhotosDialog
           orderItemId={photoRow.orderItemId}
           title={`صور «${photoRow.name}» — ${photoRow.orderRef}`}
+          productUrl={photoRow.url}
           canAdd={s.canAny('warehouse.receive', 'warehouse.manage')}
           onClose={() => setPhotoRow(null)}
           onChanged={reload}
@@ -814,7 +822,7 @@ export function PackageDialog({ id, onClose, onChanged }: { id: string; onClose:
                     <tbody>
                       {data.items.map((i) => (
                         <tr key={i.id}>
-                          <td data-label="البند">{i.name}</td>
+                          <td data-label="البند"><div>{i.name}<div className="small"><ProductLink url={i.url} /></div></div></td>
                           <td data-label="الطلب"><Link href={`/app/orders/${i.order_id}`}><Ref>{i.order_ref}</Ref></Link></td>
                           <td data-label="الكمية" className="end num">{fmtNum(i.qty)}</td>
                           <td data-label="سُلّم" className="end num">{fmtNum(i.qty_delivered)}</td>

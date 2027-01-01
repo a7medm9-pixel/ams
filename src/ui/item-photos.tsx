@@ -4,7 +4,7 @@ import { api, errMessage } from './api';
 import { fmtDateTime } from './format';
 import { useApi } from './hooks';
 import { Icon } from './icons';
-import { Badge, Empty, ErrorState, Loading } from './kit';
+import { Badge, Empty, ErrorState, Loading, ProductLink } from './kit';
 import { Modal, useConfirm } from './modal';
 import { useToast } from './toast';
 import type { UploadedFile } from './attachments';
@@ -116,7 +116,7 @@ export function PendingPhotos({ value, onChange }: { value: UploadedFile[]; onCh
 }
 
 /** the photos of one order line, for staff: add more, hide from the customer, remove */
-export function ItemPhotosDialog({ orderItemId, title, canAdd, onClose, onChanged }: { orderItemId: string; title: string; canAdd: boolean; onClose: () => void; onChanged?: () => void }) {
+export function ItemPhotosDialog({ orderItemId, title, productUrl, canAdd, onClose, onChanged }: { orderItemId: string; title: string; productUrl: string | null; canAdd: boolean; onClose: () => void; onChanged?: () => void }) {
   const toast = useToast();
   const { confirm } = useConfirm();
   const { data, error, loading, reload } = useApi<ItemPhoto[]>(`/order-items/${orderItemId}/photos`);
@@ -156,6 +156,7 @@ export function ItemPhotosDialog({ orderItemId, title, canAdd, onClose, onChange
   return (
     <Modal open onClose={onClose} title={title} size="wide">
       <div className="stack">
+        <div><ProductLink url={productUrl} /></div>
         {canAdd && (
           <div className="stack-sm">
             <PhotoButtons onUploaded={(f) => void add(f)} />
