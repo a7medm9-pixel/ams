@@ -59,11 +59,11 @@
 | الطريقة | المسار | الوصف | الدخول | الصلاحيات (إحداها) |
 |---|---|---|---|---|
 | GET | `/api/v1/orders` | قائمة الطلبات (فلاتر الحالة/الدفع/المبيعات/التاريخ) | staff | `orders.view_all` `orders.view_assigned` |
-| POST | `/api/v1/orders` | إنشاء طلب (عميل موجود أو جديد) مع بنوده — مسودة أو مُرسَل | staff | `orders.create` |
+| POST | `/api/v1/orders` | إنشاء طلب (عميل موجود أو جديد) مع بنوده — مسودة أو مُرسَل، ومع العربون المدفوع وإيصاله إن وُجد | staff | `orders.create` |
 | GET | `/api/v1/orders/:id` | تفاصيل الطلب: البنود، الحالة المشتقة، الدفعات، الخط الزمني (حسب الصلاحية) | staff | `orders.view_all` `orders.view_assigned` |
 | PATCH | `/api/v1/orders/:id` | تعديل بيانات الطلب | staff | `orders.edit` |
 | POST | `/api/v1/orders/:id/submit` | إرسال المسودة (تثبيت رقم الطلب وسعر الصرف) | staff | `orders.edit` |
-| POST | `/api/v1/orders/:id/confirm` | تأكيد الطلب (يتطلب موافقة الزبون على الرابط وعربوناً معتمداً إلا بصلاحية الاستثناء وسبب) | staff | `orders.confirm` |
+| POST | `/api/v1/orders/:id/confirm` | تأكيد الطلب يدوياً (موافقة الزبون على الرابط تؤكّده تلقائياً؛ والعربون المعتمد مطلوب فقط إذا فُعّل إعداده) | staff | `orders.confirm` |
 | GET | `/api/v1/orders/:id/consents` | سجل موافقات الزبون على الطلب: ما عُرض عليه، ونص السياسة، والوقت | staff | `orders.view_prices` |
 | POST | `/api/v1/orders/:id/consents/waive` | المتابعة دون موافقة الزبون على الرابط (استثناء بسبب مكتوب) | staff | `orders.confirm_without_consent` |
 | POST | `/api/v1/orders/:id/cancel` | إلغاء الطلب بسبب | staff | `orders.cancel` |
@@ -94,7 +94,7 @@
 | PUT | `/api/v1/suppliers/:id` | تعديل مورد | staff | `suppliers.manage` |
 | GET | `/api/v1/purchases` | قائمة المشتريات | staff | `purchases.view` |
 | GET | `/api/v1/purchases/queue` | قائمة "المطلوب شراؤه": بنود الطلبات المؤكدة التي لم تُشترَ بعد | staff | `purchases.record` |
-| POST | `/api/v1/purchases` | تسجيل عملية شراء لبنود طلبات مؤكدة (تُثبَّت عملتها وسعر صرفها، والمورد اختياري) | staff | `purchases.record` |
+| POST | `/api/v1/purchases` | تسجيل عملية شراء لبنود طلبات مؤكدة (تُثبَّت عملتها وسعر صرفها، والمورد اختياري؛ السعر لكل بند أو إجمالي أو خصم، وبلا سعر يؤخذ سعر الموقع) | staff | `purchases.record` |
 | GET | `/api/v1/purchases/:id` | تفاصيل عملية شراء | staff | `purchases.view` |
 | PATCH | `/api/v1/purchases/:id` | تعديل بيانات عملية الشراء غير المالية | staff | `purchases.record` |
 | POST | `/api/v1/purchases/:id/ship` | وضع علامة "شُحن من المورد" مع رقم التتبع | staff | `purchases.record` |

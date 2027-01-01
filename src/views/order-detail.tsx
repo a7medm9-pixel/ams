@@ -23,6 +23,7 @@ import { useMutation } from '@/ui/forms';
 import { useToast } from '@/ui/toast';
 import { PaymentStatus, waitsForBox } from './box-payments';
 import { ConsentAlert, ConsentCard, SendApprovalDialog } from './order-consent';
+import { usePaymentBoxes } from './payment-box';
 import { DeleteOrderDialog } from './order-delete';
 
 type Tab = 'payments' | 'logistics' | 'timeline' | 'exceptions' | 'files' | 'messages';
@@ -121,7 +122,7 @@ export function OrderDetailView({ id }: { id: string }) {
       await m.run(() => api.post(`/orders/${id}/confirm`, { overrideReason: reason, expectedVersion: o.version }), { ok: 'تم تأكيد الطلب (استثناء)', after: refreshAll });
       return;
     }
-    if (await confirm({ title: 'تأكيد الطلب', message: 'سيصبح الطلب جاهزاً للشراء.', confirmLabel: 'تأكيد الطلب' }))
+    if (await confirm({ title: 'تأكيد الطلب', message: 'ينتقل الطلب إلى المشتريات فوراً.', confirmLabel: 'تأكيد الطلب' }))
       await m.run(() => api.post(`/orders/${id}/confirm`, { expectedVersion: o.version }), { ok: 'تم تأكيد الطلب', after: refreshAll });
   };
 
@@ -842,21 +843,15 @@ function safeHost(u: string): string {
 }
 
 // ───────────────────────────── dialogs ─────────────────────────────
-/** the money went straight to the management (a transfer to the owner), not into a cash box */
-const MANAGEMENT = 'management';
-
 function PaymentDialog({ open, onClose, orderId, cur, remaining, after }: { open: boolean; onClose: () => void; orderId: string; cur: string; remaining: string; after: () => void }) {
   const s = useSession();
   const toast = useToast();
   const [key, setKey] = useState(() => newKey('pay'));
   const currencies = s.list('finance.currencies', ['USD']);
   // where the money arrived decides who says so: the holder of the box, or the management for money sent straight to it
-  const boxes = useApi<{ id: string; name: string; holderName: string; mine: boolean }[]>(s.can('payments.record') ? '/payments/boxes' : null);
-  const boxOf = (v: Record<string, any>) => (boxes.data ?? []).find((b) => b.id === v.box);
+  const boxes = usePaymentBoxes();
   const fields: FieldDef[] = [
-    ...(boxes.data?.length
-      ? [{ name: 'box', label: 'أين وصل المبلغ؟', type: 'select', required: true, span: 2, options: [...boxes.data.map((b) => ({ value: b.id, label: `${b.name} — ${b.holderName}` })), { value: MANAGEMENT, label: 'للإدارة مباشرة (ليس للصندوق)' }] } as FieldDef]
-      : []),
+    ...(boxes.options.length ? [{ name: 'box', label: 'أين وصل المبلغ؟', type: 'select', required: true, span: 2, options: boxes.options } as FieldDef] : []),
     { name: 'kind', label: 'نوع الدفعة', type: 'select', required: true, options: [{ value: 'deposit', label: 'عربون' }, { value: 'later', label: 'دفعة لاحقة' }] },
     { name: 'amount', label: 'المبلغ', type: 'money', currencyName: 'currency', currencies, required: true, span: 2, hint: Number(remaining) > 0 ? `المتبقي على الطلب: ${fmtNum(remaining, 2)} ${cur}` : undefined },
     { name: 'method', label: 'طريقة الدفع', type: 'select', required: true, options: s.list('finance.payment_methods', ['cash']).map((x) => ({ value: x, label: label(PAYMENT_METHOD, x) })) },
@@ -865,23 +860,23 @@ function PaymentDialog({ open, onClose, orderId, cur, remaining, after }: { open
   ];
   return (
     <FormModal
-      open={open && (!!boxes.data || !!boxes.error)}
+      open={open && (boxes.loaded || boxes.failed)}
       title="تسجيل دفعة"
       description="تُقفل عملة الدفعة وسعر صرفها وقت التسجيل."
       onClose={onClose}
-      validate={() => (boxes.data ? null : 'تعذّر تحميل الصناديق. أغلق النافذة وأعد فتح الصفحة.')}
-      initial={{ box: boxes.data?.find((b) => b.mine)?.id ?? (boxes.data?.length === 1 ? boxes.data[0].id : ''), kind: 'deposit', amount: '', currency: cur, method: s.list('finance.payment_methods', ['cash'])[0] ?? 'cash', reference: '', note: '', receipt: null as UploadedFile | null }}
+      validate={() => (boxes.loaded ? null : 'تعذّر تحميل الصناديق. أغلق النافذة وأعد فتح الصفحة.')}
+      initial={{ box: boxes.initial, kind: 'deposit', amount: '', currency: cur, method: s.list('finance.payment_methods', ['cash'])[0] ?? 'cash', reference: '', note: '', receipt: null as UploadedFile | null }}
       fields={fields}
       onSubmit={async (v) => {
         let approved = false; // the box holder's own entry, or an approver's for money sent to the management
         try {
-          const r = await api.post<{ status: string }>('/payments', { orderId, cashBoxId: boxOf(v)?.id, kind: v.kind, amount: normalizeNumberInput(String(v.amount)), currency: v.currency, method: v.method, reference: v.reference || undefined, note: v.note || undefined, receiptAttachmentId: v.receipt?.id }, { idem: key });
+          const r = await api.post<{ status: string }>('/payments', { orderId, cashBoxId: boxes.find(v.box)?.id, kind: v.kind, amount: normalizeNumberInput(String(v.amount)), currency: v.currency, method: v.method, reference: v.reference || undefined, note: v.note || undefined, receiptAttachmentId: v.receipt?.id }, { idem: key });
           approved = r.status === 'approved';
         } catch (e) {
           throw e; // the same key is reused on retry so a double click can never record the payment twice
         }
         setKey(newKey('pay'));
-        const box = boxOf(v);
+        const box = boxes.find(v.box);
         toast.ok(approved ? 'سُجّلت الدفعة واعتُمدت' : box ? `سُجّلت الدفعة، وبانتظار تأكيد ${box.holderName}` : 'سُجّلت الدفعة وبانتظار الاعتماد');
         after();
       }}
@@ -890,9 +885,7 @@ function PaymentDialog({ open, onClose, orderId, cur, remaining, after }: { open
         <div style={{ marginTop: '.8rem' }}>
           <AttachmentField label="إيصال الدفعة أو صورة الحوالة" kind="receipt" camera value={v.receipt} onChange={(f) => set({ receipt: f })} hint="صورة أو PDF يراه من يؤكّد استلام المبلغ." />
           <p className="small muted" style={{ marginTop: '.6rem' }}>
-            {boxOf(v) && !boxOf(v)!.mine
-              ? `يصل طلب التأكيد إلى ${boxOf(v)!.holderName}: لا تُحتسب الدفعة قبل أن يؤكّد استلام المبلغ.`
-              : boxOf(v) ? 'يدخل المبلغ رصيد صندوقك فوراً.' : s.can('payments.approve') ? '' : 'تنتظر الدفعة اعتماد الإدارة أو المحاسب قبل أن تُحتسب.'}
+            {boxes.note(v.box)}
           </p>
         </div>
       )}

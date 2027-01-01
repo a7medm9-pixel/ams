@@ -3,14 +3,15 @@ import {
   createCustomer, deleteAddress, findDuplicateCandidates, getCustomer, listCustomers, mergeCustomers, saveAddress, updateCustomer,
 } from '../../customers/service';
 import {
-  addItem, approveAccounting, cancelItemQty, cancelOrder, confirmOrder, createOrder, decideAdjustment, getOrder, getTrackingLink, listConsents, listOrders,
+  addItem, approveAccounting, cancelItemQty, cancelOrder, confirmOrder, decideAdjustment, getOrder, getTrackingLink, listConsents, listOrders,
   proposeAdjustment, reassignSales, regenerateTrackingLink, removeDraftItem, setDisputeStatus, setPaused, submitOrder, updateItem, updateOrder, waiveConsent,
 } from '../../orders/service';
+import { placeOrder } from '../../orders/intake';
 import { deleteOrder, previewOrderDelete } from '../../orders/remove';
 import { renderStatementPdf } from '../../orders/invoice';
 import { prepareNotification } from '../../ops/notifications';
 import { Binary, route, type AnyRoute } from '../core';
-import { body, country, currency, day, id, idNull, money, note, pageQuery, qBool, query, reason, serviceType, shippingMethod, str, version } from '../schema';
+import { body, country, currency, day, id, idempotencyKey, idNull, money, note, pageQuery, qBool, query, reason, serviceType, shippingMethod, str, version } from '../schema';
 
 // ───────────────────────── customers ─────────────────────────
 const customerFields = {
@@ -125,7 +126,7 @@ export const orderRoutes: AnyRoute[] = [
     handler: async ({ ctx, input }) => listOrders(ctx, input),
   }),
   route({
-    method: 'POST', path: '/orders', tag: 'orders', summary: 'إنشاء طلب (عميل موجود أو جديد) مع بنوده — مسودة أو مُرسَل', auth: 'staff', perm: ['orders.create'], success: 201,
+    method: 'POST', path: '/orders', tag: 'orders', summary: 'إنشاء طلب (عميل موجود أو جديد) مع بنوده — مسودة أو مُرسَل، ومع العربون المدفوع وإيصاله إن وُجد', auth: 'staff', perm: ['orders.create'], success: 201, idempotent: true,
     input: body({
       customerId: id.optional(), newCustomer: newCustomerSchema.optional(),
       serviceType, source: orderFields.source.optional(), purchaseCountry: orderFields.purchaseCountry.optional(), destinationCountry: country.optional(),
@@ -133,8 +134,13 @@ export const orderRoutes: AnyRoute[] = [
       governorate: orderFields.governorate.optional(), address: orderFields.address.optional(), salesId: idNull.optional(),
       depositRequired: money.nullable().optional(), internalNotes: orderFields.internalNotes.optional(), customerNotes: orderFields.customerNotes.optional(),
       items: z.array(itemSchema).min(1).max(200), submit: z.boolean().optional(), legacyRef: str(60).nullable().optional(),
+      deposit: z.strictObject({
+        amount: money, currency, method: str(40).optional(), reference: str(120).nullable().optional(), note: note.nullable().optional(),
+        receiptAttachmentId: idNull.optional(), cashBoxId: idNull.optional(),
+      }).nullable().optional(),
+      idempotencyKey: idempotencyKey.nullable().optional(),
     }),
-    handler: async ({ ctx, input }) => createOrder(ctx, input),
+    handler: async ({ ctx, input }) => placeOrder(ctx, input),
   }),
   route({
     method: 'GET', path: '/orders/:id', tag: 'orders', summary: 'تفاصيل الطلب: البنود، الحالة المشتقة، الدفعات، الخط الزمني (حسب الصلاحية)', auth: 'staff', perm: ['orders.view_all', 'orders.view_assigned'],
@@ -150,7 +156,7 @@ export const orderRoutes: AnyRoute[] = [
     input: body({ id, expectedVersion: version.optional() }), handler: async ({ ctx, input }) => submitOrder(ctx, input.id, input.expectedVersion),
   }),
   route({
-    method: 'POST', path: '/orders/:id/confirm', tag: 'orders', summary: 'تأكيد الطلب (يتطلب موافقة الزبون على الرابط وعربوناً معتمداً إلا بصلاحية الاستثناء وسبب)', auth: 'staff', perm: ['orders.confirm'],
+    method: 'POST', path: '/orders/:id/confirm', tag: 'orders', summary: 'تأكيد الطلب يدوياً (موافقة الزبون على الرابط تؤكّده تلقائياً؛ والعربون المعتمد مطلوب فقط إذا فُعّل إعداده)', auth: 'staff', perm: ['orders.confirm'],
     input: body({ id, overrideReason: reason.optional(), expectedVersion: version.optional() }),
     handler: async ({ ctx, input }) => confirmOrder(ctx, input.id, { overrideReason: input.overrideReason, expectedVersion: input.expectedVersion }),
   }),

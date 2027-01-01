@@ -268,6 +268,9 @@ export async function processTrackingEvents(db: Db, now = new Date(), sinceHours
           WHERE te.visibility = 'public' AND te.source = 'system' AND te.created_at > $1 AND te.status_key = ANY($2::text[])
             AND NOT o.is_draft AND o.cancelled_at IS NULL
             AND (te.status_key <> 'delivered' OR te.qty_reached = te.qty_total)
+            -- the deposit entered with the order itself is not asked for again while it is being confirmed
+            AND (te.status_key <> 'awaiting_deposit' OR o.deposit_required >
+                 COALESCE((SELECT SUM(p.credited_amount * p.effect_sign) FROM payments p WHERE p.order_id = o.id AND p.status IN ('approved', 'pending')), 0))
             AND NOT EXISTS (SELECT 1 FROM notifications n WHERE n.dedupe_key = 'stage:' || te.order_id::text || ':' || te.status_key)
           ORDER BY te.order_id, te.status_key, te.id`,
         [new Date(now.getTime() - sinceHours * 3600_000), events],

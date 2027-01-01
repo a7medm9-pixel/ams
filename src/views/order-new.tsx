@@ -4,16 +4,18 @@ import { useEffect, useMemo, useState } from 'react';
 import { purchaseTooLow } from '@/lib/commission-basis';
 import { productLink } from '@/lib/product-link';
 import { ApiError, api, errMessage, fieldErrors, newKey } from '@/ui/api';
+import { AttachmentField, type UploadedFile } from '@/ui/attachments';
 import { CustomerPicker, type CustomerLite } from '@/ui/customer-picker';
-import { Checkbox, Field, NumberInput, Select, TextInput, Textarea } from '@/ui/forms';
+import { Checkbox, Field, MoneyInput, NumberInput, Select, TextInput, Textarea } from '@/ui/forms';
 import { fmtMoney, fmtQty, normalizeNumberInput } from '@/ui/format';
 import { useApi } from '@/ui/hooks';
 import { Icon } from '@/ui/icons';
 import { Alert, Card, PageHead, Spinner, cx } from '@/ui/kit';
-import { SERVICE_TYPE, SHIPPING_METHOD_LONG, SHIP_FROM, SOURCE, flag, label, optionsOf } from '@/ui/labels';
+import { PAYMENT_METHOD, SERVICE_TYPE, SHIPPING_METHOD_LONG, SHIP_FROM, SOURCE, flag, label, optionsOf } from '@/ui/labels';
 import { useSession } from '@/ui/session';
 import { useToast } from '@/ui/toast';
 import { Money } from '@/ui/kit';
+import { usePaymentBoxes } from './payment-box';
 
 interface Row { key: number; name: string; url: string; qty: string; price: string; site: string; siteCur: string }
 const blank = (key: number, siteCur = 'USD'): Row => ({ key, name: '', url: '', qty: '1', price: '', site: '', siteCur });
@@ -36,6 +38,14 @@ export function OrderNewView() {
   const siteCurOf = (country: string) => (currencies.includes(SITE_CUR[country] ?? '') ? SITE_CUR[country] : 'USD');
   const [rows, setRows] = useState<Row[]>(() => [blank(1, siteCurOf(f.purchaseCountry)), blank(2, siteCurOf(f.purchaseCountry))]);
   const needSite = f.serviceType !== 'shipping_only';
+  // the deposit the customer already paid, with its receipt: saved together with the order
+  const canPay = s.can('payments.record');
+  const boxes = usePaymentBoxes();
+  const methods = s.list('finance.payment_methods', ['cash']);
+  const [paid, setPaid] = useState(false);
+  const [pay, setPay] = useState({ amount: '', currency: '', method: methods[0] ?? 'cash', box: '', reference: '', receipt: null as UploadedFile | null });
+  const payCur = pay.currency || f.currency; // follows the currency of the order until another one is chosen
+  const payBox = pay.box || boxes.initial;
   const [pending, setPending] = useState<null | 'draft' | 'submit'>(null);
   const [error, setError] = useState<string | null>(null);
   const [fe, setFe] = useState<Record<string, string>>({});
@@ -79,11 +89,17 @@ export function OrderNewView() {
       if (r.price === '' || !(Number(normalizeNumberInput(r.price)) >= 0)) miss[`price${i}`] = 'السعر مطلوب';
       if (needSite && !(Number(normalizeNumberInput(r.site)) > 0)) miss[`site${i}`] = 'سعر الشراء مطلوب';
     });
+    if (paid) {
+      if (!(Number(normalizeNumberInput(pay.amount)) > 0)) miss.payAmount = 'اكتب المبلغ المدفوع';
+      if (boxes.options.length && !payBox) miss.payBox = 'اختر أين وصل المبلغ';
+    }
     if (Object.keys(miss).length) {
       setFe(miss);
       setError('راجع الحقول المظلّلة');
       return;
     }
+    if (paid && mode === 'draft') return setError('العربون يُسجَّل مع إرسال الطلب. أرسل الطلب، أو أزل إشارة «الزبون دفع عربوناً» لحفظه كمسودة.');
+    if (paid && !boxes.loaded) return setError('تعذّر تحميل الصناديق. تحقق من الاتصال وأعد المحاولة.');
     setPending(mode);
     try {
       const body: Record<string, unknown> = {
@@ -96,9 +112,16 @@ export function OrderNewView() {
           ...(r.site !== '' ? { sitePrice: normalizeNumberInput(r.site), siteCurrency: r.siteCur } : {}),
         })),
         submit: mode === 'submit',
+        ...(paid ? { deposit: { amount: normalizeNumberInput(pay.amount), currency: payCur, method: pay.method, reference: pay.reference.trim() || undefined, receiptAttachmentId: pay.receipt?.id, cashBoxId: boxes.find(payBox)?.id } } : {}),
       };
-      const r = await api.post<{ id: string; ref: string }>('/orders', body, { idem });
-      toast.ok(mode === 'submit' ? `تم إرسال الطلب ${r.ref}` : `حُفظت المسودة ${r.ref}`);
+      const r = await api.post<{ id: string; ref: string; payment: { status: string } | null }>('/orders', body, { idem });
+      const holder = boxes.find(payBox)?.holderName;
+      toast.ok(
+        mode === 'draft' ? `حُفظت المسودة ${r.ref}`
+          : !r.payment ? `تم إرسال الطلب ${r.ref}`
+            : r.payment.status === 'approved' ? `تم إرسال الطلب ${r.ref} وسُجّل العربون`
+              : `تم إرسال الطلب ${r.ref} وسُجّل العربون، وبانتظار ${holder ? `تأكيد ${holder}` : 'اعتماد الإدارة'}`,
+      );
       router.push(`/app/orders/${r.id}`);
     } catch (e) {
       setError(errMessage(e));
@@ -301,11 +324,34 @@ export function OrderNewView() {
               <Field label="عملة الطلب" hint={cur !== 'USD' ? 'يُثبَّت سعر الصرف الحالي عند إرسال الطلب' : undefined}>
                 <Select value={f.currency} onChange={(v) => set({ currency: v })} options={s.list('finance.currencies', ['USD']).map((c) => ({ value: c, label: c }))} />
               </Field>
-              <Field label={`العربون المطلوب (${cur})`} hint={total > 0 ? <>اقتراح غير ملزم (الثلث): <button type="button" className="link-btn" onClick={() => set({ depositRequired: String(suggested) })}>{fmtMoney(suggested, cur)}</button></> : undefined}>
+              <Field label={`العربون المطلوب (${cur})`} hint={paid && !f.depositRequired ? 'إن تركته فارغاً يُحسب العربون المدفوع' : total > 0 ? <>اقتراح غير ملزم (الثلث): <button type="button" className="link-btn" onClick={() => set({ depositRequired: String(suggested) })}>{fmtMoney(suggested, cur)}</button></> : undefined}>
                 <NumberInput value={f.depositRequired} onChange={(v) => set({ depositRequired: v })} placeholder="0.00" />
               </Field>
             </div>
           </Card>
+          {canPay && (
+            <Card title="العربون المدفوع">
+              <div className="stack">
+                <Checkbox checked={paid} onChange={(v) => { setPaid(v); setFe({}); setError(null); }} label="الزبون دفع عربوناً" />
+                {paid && (
+                  <>
+                    <Field label="المبلغ" required error={fe.payAmount} htmlFor="pay-amount">
+                      <MoneyInput id="pay-amount" amount={pay.amount} currency={payCur} currencies={currencies} invalid={!!fe.payAmount} onAmount={(v) => setPay((x) => ({ ...x, amount: v }))} onCurrency={(v) => setPay((x) => ({ ...x, currency: v }))} />
+                    </Field>
+                    <Field label="طريقة الدفع" required><Select value={pay.method} onChange={(v) => setPay((x) => ({ ...x, method: v }))} options={methods.map((x) => ({ value: x, label: label(PAYMENT_METHOD, x) }))} /></Field>
+                    {boxes.options.length > 0 && (
+                      <Field label="أين وصل المبلغ؟" required error={fe.payBox}>
+                        <Select value={payBox} onChange={(v) => setPay((x) => ({ ...x, box: v }))} options={boxes.options} placeholder="— اختر —" invalid={!!fe.payBox} />
+                      </Field>
+                    )}
+                    <Field label="رقم الحوالة / المرجع (اختياري)"><TextInput ltr value={pay.reference} onChange={(v) => setPay((x) => ({ ...x, reference: v }))} /></Field>
+                    <AttachmentField label="إيصال الدفعة أو صورة الحوالة" kind="receipt" camera value={pay.receipt} onChange={(receipt) => setPay((x) => ({ ...x, receipt }))} />
+                    {boxes.note(payBox) && <p className="small muted" style={{ margin: 0 }}>{boxes.note(payBox)}</p>}
+                  </>
+                )}
+              </div>
+            </Card>
+          )}
           <div className="stack-sm">
             <button type="button" className="btn btn-primary btn-lg" disabled={!!pending} onClick={() => save('submit')}>
               {pending === 'submit' ? <Spinner size={16} /> : <Icon name="send" size={16} />} إرسال الطلب

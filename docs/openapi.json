@@ -3702,7 +3702,7 @@
         "tags": [
           "orders"
         ],
-        "summary": "إنشاء طلب (عميل موجود أو جديد) مع بنوده — مسودة أو مُرسَل",
+        "summary": "إنشاء طلب (عميل موجود أو جديد) مع بنوده — مسودة أو مُرسَل، ومع العربون المدفوع وإيصاله إن وُجد",
         "operationId": "post_orders",
         "security": [
           {
@@ -4110,6 +4110,99 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "deposit": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "amount": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string",
+                                "pattern": "^-?\\d{1,15}(\\.\\d{1,8})?$"
+                              }
+                            ]
+                          },
+                          "currency": {
+                            "type": "string",
+                            "pattern": "^[A-Z]{3}$"
+                          },
+                          "method": {
+                            "type": "string",
+                            "maxLength": 40
+                          },
+                          "reference": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "maxLength": 120
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "note": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "maxLength": 2000
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "receiptAttachmentId": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "cashBoxId": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "amount",
+                          "currency"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "idempotencyKey": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 8,
+                        "maxLength": 100,
+                        "pattern": "^[A-Za-z0-9_\\-:.]+$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -4125,6 +4218,7 @@
         "x-permissions-any-of": [
           "orders.create"
         ],
+        "x-idempotency-key-header": "Idempotency-Key",
         "responses": {
           "201": {
             "description": "نجاح",
@@ -4710,7 +4804,7 @@
         "tags": [
           "orders"
         ],
-        "summary": "تأكيد الطلب (يتطلب موافقة الزبون على الرابط وعربوناً معتمداً إلا بصلاحية الاستثناء وسبب)",
+        "summary": "تأكيد الطلب يدوياً (موافقة الزبون على الرابط تؤكّده تلقائياً؛ والعربون المعتمد مطلوب فقط إذا فُعّل إعداده)",
         "operationId": "post_orders_id_confirm",
         "security": [
           {
@@ -8348,7 +8442,7 @@
         "tags": [
           "purchasing"
         ],
-        "summary": "تسجيل عملية شراء لبنود طلبات مؤكدة (تُثبَّت عملتها وسعر صرفها، والمورد اختياري)",
+        "summary": "تسجيل عملية شراء لبنود طلبات مؤكدة (تُثبَّت عملتها وسعر صرفها، والمورد اختياري؛ السعر لكل بند أو إجمالي أو خصم، وبلا سعر يؤخذ سعر الموقع)",
         "operationId": "post_purchases",
         "security": [
           {
@@ -8477,22 +8571,82 @@
                         "unitCost": {
                           "anyOf": [
                             {
-                              "type": "number"
+                              "anyOf": [
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "string",
+                                  "pattern": "^-?\\d{1,15}(\\.\\d{1,8})?$"
+                                }
+                              ]
                             },
                             {
-                              "type": "string",
-                              "pattern": "^-?\\d{1,15}(\\.\\d{1,8})?$"
+                              "type": "null"
                             }
                           ]
                         }
                       },
                       "required": [
                         "orderItemId",
-                        "qty",
-                        "unitCost"
+                        "qty"
                       ],
                       "additionalProperties": false
                     }
+                  },
+                  "total": {
+                    "anyOf": [
+                      {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^-?\\d{1,15}(\\.\\d{1,8})?$"
+                          }
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "discountAmount": {
+                    "anyOf": [
+                      {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^-?\\d{1,15}(\\.\\d{1,8})?$"
+                          }
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "discountPercent": {
+                    "anyOf": [
+                      {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^-?\\d{1,15}(\\.\\d{1,8})?$"
+                          }
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "idempotencyKey": {
                     "anyOf": [

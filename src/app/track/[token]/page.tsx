@@ -48,7 +48,7 @@ export default async function TrackResultPage({ params }: { params: Promise<{ to
     <LightShell cfg={cfg}>
       <div className="stack">
         {order.approval.needed && (
-          <ApprovalFlow token={safeDecode(token)} orderRef={order.ref} state={order.approval.state} confirmed={order.approval.confirmed} />
+          <ApprovalFlow token={safeDecode(token)} orderRef={order.ref} state={order.approval.state} />
         )}
         {/* before the order is confirmed the page is only about the approval; afterwards tracking stays visible below it */}
         {(!order.approval.needed || order.approval.confirmed) && <TrackingView order={order} cfg={cfg} />}

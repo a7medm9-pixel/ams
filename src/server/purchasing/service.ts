@@ -1,4 +1,5 @@
 import { D, toUsd } from '@/lib/money';
+import { PurchasePriceError, purchaseCosts, purchasePriceMessage } from '@/lib/purchase-price';
 import { assertCan, audit, can, inTx, reader, type Ctx } from '../ctx';
 import { bump, contains, lockRow, nextRef, orderBy, pageOf, paged, requireFx, Where, type PageInput } from '../common';
 import type { Queryable } from '../db';
@@ -56,12 +57,44 @@ export interface PurchaseInput {
   supplierTrackingRef?: string | null;
   destinationWarehouseId?: string | null;
   notes?: string | null;
-  items: { orderItemId: string; qty: number; unitCost: string | number }[];
+  /** no `unitCost` = bought at the site price written on the order */
+  items: { orderItemId: string; qty: number; unitCost?: string | number | null }[];
+  /** instead of a price per item: one total for all of them, or the discount off their site prices (see lib/purchase-price) */
+  total?: string | number | null;
+  discountAmount?: string | number | null;
+  discountPercent?: string | number | null;
   idempotencyKey?: string | null;
 }
 
 async function assertSupplier(q: Queryable, id: string) {
   if (!(await q.query('SELECT 1 FROM suppliers WHERE id = $1 AND is_active', [id])).rowCount) throw notFound('المورد');
+}
+
+/** The price of each item, whichever way it was given. The site price was written by the sales employee; what is settled here is the real cost. */
+async function resolveCosts(tx: Queryable, input: PurchaseInput, fx: string) {
+  const ids = input.items.map((i) => i.orderItemId);
+  if (new Set(ids).size !== ids.length) throw badRequest('DUPLICATE_ITEM', 'تكرار بند في نفس الشراء');
+  if (input.items.some((i) => !Number.isInteger(i.qty) || i.qty <= 0)) throw badRequest('INVALID_QTY', 'كمية غير صالحة');
+  const site = new Map(
+    (
+      await tx.query<{ id: string; name: string; unit: string | null; ccy: string | null; fx: string | null }>(
+        'SELECT id, name, site_unit_price::text AS unit, site_currency AS ccy, site_fx_rate::text AS fx FROM order_items WHERE id = ANY($1::uuid[])', [ids],
+      )
+    ).rows.map((r) => [r.id, r]),
+  );
+  if (site.size !== ids.length) throw notFound('بند الطلب');
+  try {
+    return purchaseCosts(
+      input.items.map((i) => {
+        const s = site.get(i.orderItemId)!;
+        return { qty: i.qty, unitCost: i.unitCost, siteUnit: s.unit, siteCurrency: s.ccy, siteFx: s.fx };
+      }),
+      input.currency, fx, input,
+    );
+  } catch (e) {
+    if (!(e instanceof PurchasePriceError)) throw e;
+    throw badRequest(e.code, purchasePriceMessage(e, e.index === null ? undefined : site.get(ids[e.index])!.name));
+  }
 }
 
 /** Records a purchase against confirmed order lines. The purchase locks its own FX rate; order sell price is never touched. */
@@ -74,6 +107,7 @@ export async function recordPurchase(ctx: Ctx, input: PurchaseInput) {
     if (input.supplierId) await assertSupplier(tx, input.supplierId);
     if (input.fxRate != null && !can(c.actor, 'fx.manage')) throw forbidden('تحديد سعر الصرف يدوياً يتطلب صلاحية إدارة أسعار الصرف');
     const fx = input.fxRate != null ? D(input.fxRate).toString() : await requireFx(tx, input.currency, c.now());
+    const costs = await resolveCosts(tx, input, fx);
     const date = input.purchaseDate ? new Date(input.purchaseDate) : c.now();
     const ref = await nextRef(tx, 'PUR', 'purchase', c.now());
     const pid = (
@@ -87,13 +121,7 @@ export async function recordPurchase(ctx: Ctx, input: PurchaseInput) {
     ).rows[0].id;
     const itemIds: string[] = [];
     const orderIds = new Set<string>();
-    const seen = new Set<string>();
-    for (const it of input.items) {
-      if (!Number.isInteger(it.qty) || it.qty <= 0) throw badRequest('INVALID_QTY', 'كمية غير صالحة');
-      const cost = D(it.unitCost);
-      if (cost.isNaN() || cost.isNeg()) throw badRequest('INVALID_COST', 'تكلفة غير صالحة');
-      if (seen.has(it.orderItemId)) throw badRequest('DUPLICATE_ITEM', 'تكرار بند في نفس الشراء');
-      seen.add(it.orderItemId);
+    for (const [n, it] of input.items.entries()) {
       const oi = (
         await tx.query<any>(
           `SELECT oi.id, oi.is_customer_owned, o.id AS order_id, o.confirmed_at, o.cancelled_at, o.ref AS order_ref FROM order_items oi JOIN orders o ON o.id = oi.order_id WHERE oi.id = $1`,
@@ -104,7 +132,7 @@ export async function recordPurchase(ctx: Ctx, input: PurchaseInput) {
       if (!oi.confirmed_at || oi.cancelled_at) throw unprocessable('ORDER_NOT_CONFIRMED', `الطلب ${oi.order_ref} غير مؤكد أو ملغي`);
       if (oi.is_customer_owned) throw unprocessable('CUSTOMER_OWNED', 'بضاعة العميل لا تُشترى');
       try {
-        await tx.query('INSERT INTO purchase_items(purchase_id, order_item_id, qty, unit_cost) VALUES ($1,$2,$3,$4)', [pid, it.orderItemId, it.qty, cost.toString()]);
+        await tx.query('INSERT INTO purchase_items(purchase_id, order_item_id, qty, unit_cost) VALUES ($1,$2,$3,$4)', [pid, it.orderItemId, it.qty, costs.lines[n].unit.toString()]);
       } catch (e: any) {
         if (e?.code === '23514') throw unprocessable('OVER_PURCHASE', 'الكمية المشتراة تتجاوز الكمية المطلوبة غير المشتراة لهذا البند');
         throw e;
@@ -230,7 +258,7 @@ export async function listPurchases(ctx: Ctx, f: PurchaseFilters = {}) {
     await q.query<any>(
       `SELECT p.id, p.ref, p.status, p.currency, p.fx_rate::text, p.purchase_date, p.expected_arrival_at, p.supplier_order_ref, p.invoice_number, p.supplier_tracking_ref, p.version,
               s.id AS supplier_id, s.name AS supplier_name,
-              (SELECT COALESCE(SUM(pi.qty * pi.unit_cost), 0)::text FROM purchase_items pi WHERE pi.purchase_id = p.id AND NOT pi.cancelled) AS total_amount,
+              (SELECT ROUND(COALESCE(SUM(pi.qty * pi.unit_cost), 0), 2)::text FROM purchase_items pi WHERE pi.purchase_id = p.id AND NOT pi.cancelled) AS total_amount,
               (SELECT COALESCE(SUM(pi.qty), 0)::int FROM purchase_items pi WHERE pi.purchase_id = p.id AND NOT pi.cancelled) AS qty,
               (SELECT COALESCE(SUM(pi.qty_received), 0)::int FROM purchase_items pi WHERE pi.purchase_id = p.id AND NOT pi.cancelled) AS qty_received
          ${from} ${w.sql} ORDER BY ${order}, p.id LIMIT ${pg.limit} OFFSET ${pg.offset}`,
@@ -247,7 +275,7 @@ export async function getPurchase(ctx: Ctx, id: string) {
   if (!p) throw notFound('الشراء');
   const items = (
     await q.query<any>(
-      `SELECT pi.id, pi.order_item_id, pi.qty, pi.unit_cost::text, pi.qty_received, pi.cancelled, oi.name AS item_name, o.id AS order_id, o.ref AS order_ref
+      `SELECT pi.id, pi.order_item_id, pi.qty, trim_scale(pi.unit_cost)::text AS unit_cost, pi.qty_received, pi.cancelled, oi.name AS item_name, o.id AS order_id, o.ref AS order_ref
          FROM purchase_items pi JOIN order_items oi ON oi.id = pi.order_item_id JOIN orders o ON o.id = oi.order_id WHERE pi.purchase_id = $1 ORDER BY o.ref, oi.position`,
       [id],
     )
@@ -263,7 +291,12 @@ export async function purchaseQueue(ctx: Ctx, opts: { country?: string } = {}) {
     await reader(ctx).query(
       `SELECT oi.id AS order_item_id, oi.name, oi.url, oi.qty - oi.qty_cancelled - oi.qty_returned AS active_qty,
               (SELECT COALESCE(SUM(pi.qty),0)::int FROM purchase_items pi JOIN purchases p ON p.id = pi.purchase_id WHERE pi.order_item_id = oi.id AND NOT pi.cancelled AND p.status <> 'cancelled') AS purchased,
-              oi.supplier_order_ref, oi.buy_unit_price::text, oi.buy_currency, o.id AS order_id, o.ref AS order_ref, o.purchase_country, o.confirmed_at, c.full_name AS customer_name
+              oi.supplier_order_ref, oi.buy_unit_price::text, oi.buy_currency, trim_scale(oi.site_unit_price)::text AS site_unit_price, oi.site_currency, oi.site_fx_rate::text,
+              -- the order does not wait for the money, so whoever buys sees where it stands: null = nothing missing
+              (SELECT CASE WHEN o.deposit_required <= COALESCE(SUM(p.credited_amount * p.effect_sign) FILTER (WHERE p.status = 'approved'), 0) THEN NULL
+                           WHEN o.deposit_required <= COALESCE(SUM(p.credited_amount * p.effect_sign) FILTER (WHERE p.status IN ('approved', 'pending')), 0) THEN 'waiting'
+                           ELSE 'missing' END FROM payments p WHERE p.order_id = o.id) AS deposit_state,
+              o.id AS order_id, o.ref AS order_ref, o.purchase_country, o.confirmed_at, c.full_name AS customer_name
          FROM order_items oi JOIN orders o ON o.id = oi.order_id JOIN customers c ON c.id = o.customer_id
         WHERE o.confirmed_at IS NOT NULL AND o.cancelled_at IS NULL AND NOT oi.is_customer_owned AND ($1::text IS NULL OR o.purchase_country = $1)
           AND oi.qty - oi.qty_cancelled - oi.qty_returned > (SELECT COALESCE(SUM(pi.qty),0) FROM purchase_items pi JOIN purchases p ON p.id = pi.purchase_id WHERE pi.order_item_id = oi.id AND NOT pi.cancelled AND p.status <> 'cancelled')

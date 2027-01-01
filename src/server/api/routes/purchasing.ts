@@ -44,12 +44,13 @@ export const purchasingRoutes: AnyRoute[] = [
     input: query({ country: country.optional() }), handler: async ({ ctx, input }) => purchaseQueue(ctx, input),
   }),
   route({
-    method: 'POST', path: '/purchases', tag: 'purchasing', summary: 'تسجيل عملية شراء لبنود طلبات مؤكدة (تُثبَّت عملتها وسعر صرفها، والمورد اختياري)', auth: 'staff', perm: ['purchases.record'], success: 201, idempotent: true,
+    method: 'POST', path: '/purchases', tag: 'purchasing', summary: 'تسجيل عملية شراء لبنود طلبات مؤكدة (تُثبَّت عملتها وسعر صرفها، والمورد اختياري؛ السعر لكل بند أو إجمالي أو خصم، وبلا سعر يؤخذ سعر الموقع)', auth: 'staff', perm: ['purchases.record'], success: 201, idempotent: true,
     input: body({
       supplierId: id.nullable().optional(), currency, fxRate: money.optional(), supplierOrderRef: str(100).nullable().optional(), invoiceNumber: str(100).nullable().optional(),
       purchaseDate: instant.optional(), expectedArrivalAt: instant.nullable().optional(), supplierTrackingRef: str(120).nullable().optional(),
       destinationWarehouseId: id.nullable().optional(), notes: note.nullable().optional(),
-      items: z.array(z.strictObject({ orderItemId: id, qty: z.number().int().min(1), unitCost: money })).min(1).max(200),
+      items: z.array(z.strictObject({ orderItemId: id, qty: z.number().int().min(1), unitCost: money.nullable().optional() })).min(1).max(200),
+      total: money.nullable().optional(), discountAmount: money.nullable().optional(), discountPercent: money.nullable().optional(),
       idempotencyKey: idempotencyKey.nullable().optional(),
     }),
     handler: async ({ ctx, input }) => recordPurchase(ctx, input),

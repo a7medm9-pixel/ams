@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { D, round, type Dec } from '@/lib/money';
 import { requiredAction, type OrderStatus } from '@/lib/order-status';
 import { deriveTrackingToken, formatTrackingToken, trackingTokenHash } from '../crypto';
-import { assertCan, audit, can, inTx, reader, type Ctx } from '../ctx';
+import { assertCan, audit, can, inTx, makeCtx, reader, type Ctx } from '../ctx';
 import { bump, foldSql, fxAt, lockRow, nextRef, orderBy, pageOf, paged, requireFx, searchWords, Where, type PageInput } from '../common';
 import { config } from '../env';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../errors';
@@ -15,7 +15,7 @@ import { phoneSearchPattern } from '../phone';
 import { assertConsentToConfirm, consentOf, insertConsent, loadConsentInfo, type OrderTermsView } from './consent';
 import { refreshOrder } from './status';
 import { dayRange } from '../dates';
-import type { Queryable } from '../db';
+import type { Db, Queryable } from '../db';
 
 const dec = (v: Dec | null | undefined, dp = 2) => (v == null ? null : v.toFixed(dp));
 
@@ -692,6 +692,36 @@ export async function confirmOrder(ctx: Ctx, id: string, opts: { overrideReason?
     if (overridden) await audit(c, { action: 'order.confirm_without_deposit', entityType: 'orders', entityId: id, reason: overridden });
     return refreshOrder(tx, id, { actorId: c.actor!.id, now: c.now() });
   });
+}
+
+/**
+ * The customer's own approval on the link is the go-ahead: the order becomes ready to buy at once, without waiting for the cash box holder to
+ * confirm the deposit (they are still asked, and the money counts only then). Where the management wants the deposit first
+ * (`orders.require_deposit_to_confirm`) the order stays, and goes on by itself once the deposit is approved.
+ */
+export async function confirmApproved(tx: Queryable, id: string, now: Date): Promise<boolean> {
+  const o = (await tx.query<any>('SELECT is_draft, cancelled_at, confirmed_at, deposit_required FROM orders WHERE id = $1 FOR UPDATE', [id])).rows[0];
+  if (!o || o.is_draft || o.cancelled_at || o.confirmed_at) return false;
+  if ((await consentOf(tx, id)).state !== 'approved') return false;
+  const fin = (await loadOrderFinance(tx, [id])).get(id)!;
+  if (fin.netValueCcy.lte(0)) return false;
+  if (D(o.deposit_required).gt(0) && !fin.depositSatisfied && (await getSetting<boolean>(tx, 'orders.require_deposit_to_confirm'))) return false;
+  await tx.query('UPDATE orders SET confirmed_at = $2, version = version + 1 WHERE id = $1', [id, now]); // confirmed_by stays empty: nobody here pressed it
+  await refreshOrder(tx, id, { now });
+  return true;
+}
+
+/** Orders approved by the customer and still waiting (approved before this rule, or whose deposit was needed first): they go on now. */
+export async function confirmApprovedOrders(db: Db, now = new Date()): Promise<number> {
+  const ids = (
+    await db.query<{ id: string }>(
+      `SELECT o.id FROM orders o WHERE NOT o.is_draft AND o.cancelled_at IS NULL AND o.confirmed_at IS NULL
+          AND (SELECT oc.kind FROM order_consents oc WHERE oc.order_id = o.id ORDER BY oc.id DESC LIMIT 1) = 'approved'`,
+    )
+  ).rows;
+  let n = 0;
+  for (const { id } of ids) if (await inTx(makeCtx(db, null, { now: () => now }), (tx) => confirmApproved(tx, id, now))) n++;
+  return n;
 }
 
 /** Management goes ahead without the customer's answer on the link (e.g. they agreed by phone): always with a written reason. */

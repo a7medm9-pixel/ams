@@ -46,7 +46,8 @@ describe('order → purchase → warehouse (UAE, individual cost)', () => {
     expect(list.rows.map((x: any) => x.id)).not.toContain(S.orderId);
   });
 
-  it('confirmation needs an approved deposit; the accountant (not the recorder) approves it', async () => {
+  it('where the management wants the deposit first, confirmation needs it approved; the accountant (not the recorder) approves it', async () => {
+    ok(await c.admin.put('/settings/orders.require_deposit_to_confirm', { value: true }));
     const early = await c.sales.post(`/orders/${S.orderId}/confirm`);
     expect(early.status).toBeGreaterThanOrEqual(400);
     const p = ok(await c.sales.post('/payments', { orderId: S.orderId, kind: 'deposit', amount: '20', currency: 'USD', method: 'cash' }, { 'idempotency-key': 'dep-flow-0001' }), 201);

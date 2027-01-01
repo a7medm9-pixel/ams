@@ -1,4 +1,5 @@
 import type { Db } from '../db';
+import { confirmApprovedOrders } from '../orders/service';
 import { purgeRateLimits } from '../ratelimit';
 import { processQueue, processTrackingEvents } from './notifications';
 import { runTaskRules } from './tasks';
@@ -13,6 +14,7 @@ export interface TickResult {
 
 /**
  * Periodic background work, safe to run from several places at once (every step is idempotent):
+ *  • orders the customer approved that could not go on at that moment,
  *  • task rules (auto-create / auto-close tasks),
  *  • customer tracking notifications for new order events (WhatsApp API queue, or "prepared" for manual wa.me sending),
  *  • the outgoing notification queue (retries with back-off — success is recorded only after the provider answers),
@@ -20,6 +22,7 @@ export interface TickResult {
  * Triggered by `npm run worker` (Docker service) or by an external scheduler calling POST /api/v1/internal/tick.
  */
 export async function tick(db: Db, now = new Date()): Promise<TickResult> {
+  await confirmApprovedOrders(db, now); // before the rules: they tell purchasing what is ready
   const rules = await runTaskRules(db, now);
   const tracking = await processTrackingEvents(db, now);
   const queue = await processQueue(db, now);

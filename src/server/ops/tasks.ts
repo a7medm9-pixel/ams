@@ -58,7 +58,18 @@ const RULES: Record<string, RuleEval> = {
     })),
 
   deposit_overdue: async (q, p, now) =>
-    (await q.query<any>("SELECT id, ref, sales_id, customer_id FROM orders WHERE NOT is_draft AND cancelled_at IS NULL AND derived_status = 'awaiting_deposit' AND status_updated_at < $1", [ago(now, num(p.hours, 48), 'h')])).rows.map((o) => ({
+    (
+      await q.query<any>(
+        // before confirmation: the order waits for it. After it: the order went on, and nothing was recorded for (the rest of) the deposit;
+        // money recorded and not confirmed yet is asked about by its own rule.
+        `SELECT o.id, o.ref, o.sales_id, o.customer_id FROM orders o
+          WHERE NOT o.is_draft AND o.cancelled_at IS NULL
+            AND ((o.derived_status = 'awaiting_deposit' AND o.status_updated_at < $1)
+              OR (o.confirmed_at < $1 AND o.derived_status NOT IN ('delivered', 'cancelled')
+                  AND o.deposit_required > COALESCE((SELECT SUM(p.credited_amount * p.effect_sign) FROM payments p WHERE p.order_id = o.id AND p.status IN ('approved', 'pending')), 0)))`,
+        [ago(now, num(p.hours, 48), 'h')],
+      )
+    ).rows.map((o) => ({
       entity: o.id, title: `العربون متأخر للطلب ${o.ref}`, orderId: o.id, customerId: o.customer_id, assigneeId: o.sales_id,
     })),
 

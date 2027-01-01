@@ -17,6 +17,7 @@ import type { Db, Queryable } from '../db';
 import { AppError, badRequest, conflict, notFound } from '../errors';
 import { loadOrderFinance } from '../finance/loaders';
 import { consentOf, currentPolicy, insertConsent, seenHash, type OrderTermsView } from '../orders/consent';
+import { confirmApproved } from '../orders/service';
 import { publicItemPhotos, type PublicItemPhoto } from '../logistics/item-photos';
 import { enforce } from '../ratelimit';
 import { loadSettings } from '../settings';
@@ -249,8 +250,11 @@ export async function decideOrder(
     const kind = input.decision === 'approve' ? ('approved' as const) : ('changes' as const);
     await insertConsent(tx, id, info, { kind, note: note || null, ip: env.ip, userAgent: env.userAgent, at: now });
     await audit(makeCtx(db, null, { ip: env.ip, userAgent: env.userAgent, now: () => now, tx }), { action: kind === 'approved' ? 'portal.order_approved' : 'portal.order_changes', entityType: 'orders', entityId: id, after: { termsHash: info.termsHash, policyHash: policy.hash } });
+    if (kind === 'approved') await confirmApproved(tx, id, now); // straight to purchasing
     const fin = (await loadOrderFinance(tx, [id])).get(id)!;
-    return { state: kind, depositDue: fin.depositSatisfied ? null : info.view.deposit, currency: info.view.currency };
+    const due = fin.depositRequired.minus(fin.paidApprovedCcy).minus(fin.paidPendingCcy); // a payment still being confirmed is not asked for again
+    const confirmed = !!(await tx.query<{ confirmed_at: Date | null }>('SELECT confirmed_at FROM orders WHERE id = $1', [id])).rows[0].confirmed_at;
+    return { state: kind, confirmed, depositDue: due.gt(0) ? fixed(due) : null, currency: info.view.currency };
   });
 }
 

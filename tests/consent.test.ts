@@ -3,10 +3,12 @@ import { parsePolicy } from '@/lib/policy';
 import { deriveTrackingToken, formatTrackingToken } from '@/server/crypto';
 import { prepareNotification } from '@/server/ops/notifications';
 import { runTaskRules } from '@/server/ops/tasks';
+import { approvePayment, recordPayment } from '@/server/finance/payments';
 import {
-  addItem, cancelItemQty, confirmOrder, createOrder, decideAdjustment, getOrder, listConsents, listOrders, proposeAdjustment, updateItem, updateOrder, waiveConsent,
+  addItem, cancelItemQty, confirmApprovedOrders, confirmOrder, createOrder, decideAdjustment, getOrder, listConsents, listOrders, proposeAdjustment, updateItem, updateOrder, waiveConsent,
 } from '@/server/orders/service';
 import { decideOrder, reviewOrder, trackByToken } from '@/server/portal';
+import { purchaseQueue } from '@/server/purchasing/service';
 import { setSetting } from '@/server/settings';
 import { DEFAULT_CUSTOMER_POLICY } from '@/server/settings/policy-text';
 import { anon, clients } from './api-helpers';
@@ -52,8 +54,55 @@ describe('the customer approves before the order goes ahead', () => {
     await expect(confirmOrder(w.admin, o.id)).rejects.toMatchObject({ code: 'CUSTOMER_CONSENT_REQUIRED' });
     expect((await approve(o)).state).toBe('approved');
     expect(await state(o.id)).toMatchObject({ needed: false, state: 'approved', valid: true });
-    await confirmOrder(w.sales, o.id);
+    // nobody has to press anything after that: it is already waiting to be bought
+    await expect(confirmOrder(w.sales, o.id)).rejects.toMatchObject({ code: 'ALREADY_CONFIRMED' });
+    expect((await purchaseQueue(w.purchasing)).map((r: any) => r.order_item_id)).toContain(o.itemId);
     await buy(w, supplier, [{ itemId: o.itemId, qty: 2, cost: '20' }]);
+  });
+
+  it('does not wait for the deposit to be confirmed, unless the management asked for that', async () => {
+    const o = await mk({ deposit: '30' });
+    const pay = await recordPayment(w.sales, { orderId: o.id, kind: 'deposit', amount: '20', currency: 'USD' });
+    // what the customer paid and is still being confirmed is not asked for again
+    expect(await approve(o)).toEqual({ state: 'approved', confirmed: true, depositDue: '10.00', currency: 'USD' });
+    const row = async () => (await purchaseQueue(w.purchasing)).find((r: any) => r.order_item_id === o.itemId) as any;
+    expect((await row()).deposit_state).toBe('missing');
+    const rest = await recordPayment(w.sales, { orderId: o.id, kind: 'deposit', amount: '10', currency: 'USD' });
+    expect((await row()).deposit_state).toBe('waiting');
+    expect((await getOrder(w.admin, o.id)).finance).toMatchObject({ paid: '0.00', paidPending: '30.00' }); // going ahead approved no money
+    for (const p of [pay, rest]) await approvePayment(w.accountant, p.id);
+    expect((await row()).deposit_state).toBeNull();
+
+    await setSetting(w.admin, 'orders.require_deposit_to_confirm', true);
+    const x = await mk({ deposit: '30' });
+    expect(await approve(x)).toMatchObject({ confirmed: false, depositDue: '30.00' });
+    await expect(confirmOrder(w.sales, x.id)).rejects.toMatchObject({ code: 'DEPOSIT_REQUIRED' });
+    expect(await confirmApprovedOrders(w.db)).toBe(0);
+    await approvePayment(w.accountant, (await recordPayment(w.sales, { orderId: x.id, kind: 'deposit', amount: '30', currency: 'USD' })).id);
+    expect(await confirmApprovedOrders(w.db)).toBe(1); // goes on by itself
+    await setSetting(w.admin, 'orders.require_deposit_to_confirm', false);
+  });
+
+  it('an order that went ahead without (all of) its deposit is followed up', async () => {
+    const [none, paid] = [await mk({ deposit: '30' }), await mk({ deposit: '30' })];
+    await recordPayment(w.sales, { orderId: paid.id, kind: 'deposit', amount: '30', currency: 'USD' });
+    for (const o of [none, paid]) await approve(o);
+    await runTaskRules(w.db, new Date(Date.now() + 50 * 3600_000));
+    const late = (await w.db.query<{ order_id: string }>("SELECT order_id FROM tasks WHERE rule_key = 'deposit_overdue' AND status = 'open'")).rows.map((r) => r.order_id);
+    expect(late).toContain(none.id);
+    expect(late).not.toContain(paid.id);
+  });
+
+  it('orders the customer approved before this rule go on too; changed ones wait for a new approval', async () => {
+    const [o, changed] = [await mk(), await mk()];
+    for (const x of [o, changed]) {
+      await approve(x);
+      await w.db.query('UPDATE orders SET confirmed_at = NULL WHERE id = $1', [x.id]);
+    }
+    await updateItem(w.sales, changed.itemId, { qty: 3 });
+    expect(await confirmApprovedOrders(w.db)).toBe(1);
+    expect((await getOrder(w.sales, o.id)).order.status).toBe('confirmed');
+    expect((await getOrder(w.sales, changed.id)).order.confirmedAt).toBeNull();
   });
 
   it('shows the customer products, prices, address and policy, and nothing internal', async () => {
@@ -116,13 +165,14 @@ describe('changes', () => {
     const same = async (f: () => Promise<unknown>) => {
       await f();
       expect(await state(o.id)).toMatchObject({ state: 'stale', needed: true });
-      await expect(confirmOrder(w.admin, o.id)).rejects.toMatchObject({ code: 'CUSTOMER_CONSENT_REQUIRED' });
+      await expect(buy(w, supplier, [{ itemId: o.itemId, qty: 1, cost: '20' }])).rejects.toMatchObject({ code: 'CUSTOMER_CONSENT_REQUIRED' });
       await approve(o);
       expect((await state(o.id)).state).toBe('approved');
     };
-    await same(() => updateItem(w.sales, o.itemId, { sellUnitPrice: '41' }));
+    await expect(updateItem(w.sales, o.itemId, { sellUnitPrice: '41' })).rejects.toMatchObject({ status: 403 }); // agreed with the customer: only an approver
+    await same(() => updateItem(w.admin, o.itemId, { sellUnitPrice: '41' }));
     await same(() => updateItem(w.sales, o.itemId, { qty: 3 }));
-    await same(() => addItem(w.sales, o.id, { name: 'جوارب', qty: 1, sellUnitPrice: '5', sitePrice: '2' }));
+    await same(() => addItem(w.admin, o.id, { name: 'جوارب', qty: 1, sellUnitPrice: '5', sitePrice: '2' }));
     await same(async () => {
       const a = await proposeAdjustment(w.sales, o.id, { kind: 'shipping_fee', amount: '7', reason: 'وزن زائد' });
       expect((await state(o.id)).state).toBe('approved'); // only a proposal so far
@@ -130,14 +180,13 @@ describe('changes', () => {
       await decideAdjustment(w.admin, adjId, 'approved');
     });
     // the website price is internal: changing it does not bother the customer
-    await updateItem(w.sales, o.itemId, { sitePrice: '25' });
+    await updateItem(w.admin, o.itemId, { sitePrice: '25' });
     expect((await state(o.id)).state).toBe('approved');
   });
 
   it('after confirmation a change stops buying until the customer (or management) agrees', async () => {
     const o = await mk({ qty: 3 });
     await approve(o);
-    await confirmOrder(w.sales, o.id);
     await cancelItemQty(w.admin, o.itemId, 1, 'نفد من المورد');
     await expect(buy(w, supplier, [{ itemId: o.itemId, qty: 2, cost: '20' }])).rejects.toMatchObject({ code: 'CUSTOMER_CONSENT_REQUIRED' });
     expect((await trackByToken(w.db, o.token, env())).approval).toMatchObject({ needed: true, state: 'stale', confirmed: true });
@@ -162,7 +211,7 @@ describe('changes', () => {
     await approve(o);
     await runTaskRules(w.db);
     expect((await w.db.query<any>("SELECT status FROM tasks WHERE order_id = $1 AND rule_key = 'consent_changes'", [o.id])).rows[0].status).toBe('done');
-    await confirmOrder(w.sales, o.id);
+    expect((await getOrder(w.sales, o.id)).order.status).toBe('confirmed');
   });
 });
 
@@ -185,7 +234,7 @@ describe('management exception, proof and the switch', () => {
     const o = await mk();
     await approve(o);
     await setSetting(w.admin, 'orders.customer_policy', 'سياسة جديدة مختلفة تماماً عن السابقة');
-    await updateItem(w.sales, o.itemId, { sellUnitPrice: '99' });
+    await updateItem(w.admin, o.itemId, { sellUnitPrice: '99' });
     const [p] = await listConsents(w.sales, o.id);
     expect(p).toMatchObject({ kind: 'approved', policy: DEFAULT_CUSTOMER_POLICY, ip: null });
     expect(p.snapshot.total).toBe('80.00');

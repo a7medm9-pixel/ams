@@ -8,11 +8,13 @@ import { Spinner } from '@/ui/kit';
 import { ADJUSTMENT_KIND, SHIPPING_METHOD_LONG } from '@/ui/labels';
 import { PolicyText } from '@/ui/policy-text';
 
+interface Answer { state: 'approved' | 'changes'; /** the order goes ahead now */ confirmed: boolean; depositDue: string | null; currency: string }
+
 /**
  * The customer's approval on the order link: last 4 digits of the phone → review of products, prices and policy → approve, or ask for a change.
  * The server accepts the answer only for exactly what is on this screen (`seen`); if the order changed meanwhile it is loaded again.
  */
-export function ApprovalFlow({ token, orderRef, state, confirmed }: { token: string; orderRef: string; state: ConsentState; confirmed: boolean }) {
+export function ApprovalFlow({ token, orderRef, state }: { token: string; orderRef: string; state: ConsentState }) {
   const router = useRouter();
   const id = useId();
   const [last4, setLast4] = useState('');
@@ -23,7 +25,7 @@ export function ApprovalFlow({ token, orderRef, state, confirmed }: { token: str
   const [err, setErr] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState<{ state: 'approved' | 'changes'; depositDue: string | null; currency: string } | null>(null);
+  const [done, setDone] = useState<Answer | null>(null);
   const base = `/public/track/${encodeURIComponent(token)}`;
 
   const load = async () => {
@@ -55,7 +57,7 @@ export function ApprovalFlow({ token, orderRef, state, confirmed }: { token: str
     if (decision === 'approve' && !agreed) return setErr('ضع إشارة على أنك قرأت السياسة ووافقت عليها.');
     if (decision === 'changes' && note.trim().length < 3) return setErr('اكتب ما الذي تريد تعديله.');
     void run(async () => {
-      const r = await api.post<{ state: 'approved' | 'changes'; depositDue: string | null; currency: string }>(`${base}/decision`, {
+      const r = await api.post<Answer>(`${base}/decision`, {
         last4, decision, seen: data!.seen, ...(decision === 'approve' ? { policyAccepted: true } : { note: note.trim() }),
       });
       setDone(r);
@@ -67,11 +69,12 @@ export function ApprovalFlow({ token, orderRef, state, confirmed }: { token: str
       <section className="card approval-done" role="status">
         <h1>{done.state === 'approved' ? 'شكراً، وصلت موافقتك' : 'وصلت ملاحظتك'}</h1>
         {done.state === 'approved' ? (
-          done.depositDue && !confirmed ? (
-            <p>لنبدأ بتنفيذ الطلب يبقى دفع العربون: <b className="num nowrap" dir="ltr">{done.depositDue} {done.currency}</b></p>
-          ) : (
-            <p>سنتابع تنفيذ طلبك، ويمكنك متابعته من هذا الرابط نفسه.</p>
-          )
+          <>
+            {(done.confirmed || !done.depositDue) && <p>{done.confirmed ? 'بدأنا بتنفيذ طلبك' : 'سنتابع تنفيذ طلبك'}، ويمكنك متابعته من هذا الرابط نفسه.</p>}
+            {done.depositDue && (
+              <p>{done.confirmed ? 'المتبقي من العربون' : 'لنبدأ بتنفيذ الطلب يبقى دفع العربون'}: <b className="num nowrap" dir="ltr">{done.depositDue} {done.currency}</b></p>
+            )}
+          </>
         ) : (
           <p>سيراجعها فريقنا ويعدّل الطلب، ثم تفتح هذا الرابط نفسه لتوافق عليه.</p>
         )}

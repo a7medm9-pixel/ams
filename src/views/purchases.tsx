@@ -1,12 +1,13 @@
 'use client';
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
+import { PurchasePriceError, purchaseCosts, purchasePriceMessage, siteUnitIn, type PurchaseTotals } from '@/lib/purchase-price';
 import { api, newKey } from '@/ui/api';
-import { FormModal, NumberInput, useMutation, type FieldDef } from '@/ui/forms';
+import { Field, FormModal, NumberInput, Select, useMutation, type FieldDef } from '@/ui/forms';
 import { dayToInstant, fmtDate, fmtNum, instantToDay, normalizeNumberInput } from '@/ui/format';
 import { useApi, useDisclosure, useUrlParams } from '@/ui/hooks';
 import { Icon } from '@/ui/icons';
-import { Alert, Badge, Card, Empty, ErrorState, KV, Loading, MenuButton, Money, PageHead, Ref, StatusBadge, Tabs } from '@/ui/kit';
+import { Alert, Badge, Card, Empty, ErrorState, KV, Loading, MenuButton, Money, PageHead, Ref, StatusBadge, Tabs, cx } from '@/ui/kit';
 import { COUNTRY, PAYMENT_METHOD, PURCHASE_STATUS, flag, label, optionsOf } from '@/ui/labels';
 import { Modal, useConfirm } from '@/ui/modal';
 import { useSupplierOptions, useWarehouseOptions } from '@/ui/refs';
@@ -18,7 +19,11 @@ type Tab = 'queue' | 'purchases' | 'suppliers' | 'balances';
 interface QueueRow {
   order_item_id: string; name: string; url: string | null; active_qty: number; purchased: number; supplier_order_ref: string | null; order_id: string; order_ref: string;
   purchase_country: string | null; confirmed_at: string; customer_name: string | null;
+  site_unit_price: string | null; site_currency: string | null; site_fx_rate: string | null;
+  /** waiting = recorded, the box holder has not confirmed it yet; missing = not (all) recorded */
+  deposit_state: 'waiting' | 'missing' | null;
 }
+const DEPOSIT_STATE = { waiting: 'العربون بانتظار تأكيد الاستلام', missing: 'العربون غير مسجَّل بالكامل' } as const;
 interface PurchaseRow {
   id: string; ref: string; status: string; currency: string; fx_rate: string; purchase_date: string; expected_arrival_at: string | null; supplier_order_ref: string | null;
   invoice_number: string | null; supplier_tracking_ref: string | null; version: number; supplier_id: string | null; supplier_name: string | null; total_amount: string; qty: number; qty_received: number;
@@ -96,14 +101,14 @@ function QueueTab({ onRecorded }: { onRecorded: () => void }) {
       {mixed && <div style={{ padding: '.75rem 1rem' }}><Alert tone="warn">اخترت بنوداً من أكثر من بلد. سجّل كل بلد في عملية شراء مستقلة.</Alert></div>}
       {loading && <Loading />}
       {error && <ErrorState error={error} onRetry={reload} />}
-      {data && rows.length === 0 && <Empty title="لا توجد بنود بانتظار الشراء" hint="تظهر هنا بنود الطلبات المؤكدة بعد اعتماد العربون." icon="ok" />}
+      {data && rows.length === 0 && <Empty title="لا توجد بنود بانتظار الشراء" hint="تظهر هنا بنود الطلب فور موافقة الزبون عليه." icon="ok" />}
       {rows.length > 0 && (
         <div className="table-wrap">
           <table className="table stackable">
             <thead>
               <tr>
                 <th style={{ width: 36 }}><input type="checkbox" aria-label="تحديد الكل" checked={allSelected} onChange={() => setSel(allSelected ? new Set() : new Set(rows.map((r) => r.order_item_id)))} /></th>
-                <th>البند</th><th>الطلب</th><th>العميل</th><th className="end">المطلوب</th><th>المنشأ</th><th>أُكِّد في</th>
+                <th>البند</th><th>الطلب</th><th>العميل</th><th className="end">المطلوب</th><th className="end">سعر الموقع</th><th>المنشأ</th><th>أُكِّد في</th>
               </tr>
             </thead>
             <tbody>
@@ -115,9 +120,13 @@ function QueueTab({ onRecorded }: { onRecorded: () => void }) {
                     <div className="small">{r.url ? <a href={r.url} target="_blank" rel="noopener noreferrer"><Icon name="link" size={13} /> فتح رابط المنتج</a> : <span className="faint">بلا رابط للمنتج</span>}</div>
                     {r.purchased > 0 && <div className="small muted">سبق شراء {fmtNum(r.purchased)} من {fmtNum(r.active_qty)}</div>}
                   </td>
-                  <td data-label="الطلب"><Link href={`/app/orders/${r.order_id}`}><Ref>{r.order_ref}</Ref></Link></td>
+                  <td data-label="الطلب">
+                    <Link href={`/app/orders/${r.order_id}`}><Ref>{r.order_ref}</Ref></Link>
+                    {r.deposit_state && <div><Badge tone={r.deposit_state === 'waiting' ? 'gray' : 'amber'}>{DEPOSIT_STATE[r.deposit_state]}</Badge></div>}
+                  </td>
                   <td data-label="العميل">{r.customer_name ?? '—'}</td>
                   <td data-label="المطلوب" className="end num">{fmtNum(r.active_qty - r.purchased)}</td>
+                  <td data-label="سعر الموقع" className="end">{r.site_unit_price ? <Money v={r.site_unit_price} cur={r.site_currency ?? 'USD'} dp={2} /> : '—'}</td>
                   <td data-label="المنشأ">{r.purchase_country ? `${flag(r.purchase_country)} ${COUNTRY[r.purchase_country] ?? r.purchase_country}` : '—'}</td>
                   <td data-label="أُكِّد في" className="num">{fmtDate(r.confirmed_at)}</td>
                 </tr>
@@ -141,13 +150,49 @@ function QueueTab({ onRecorded }: { onRecorded: () => void }) {
   );
 }
 
+/** how the price is given: see lib/purchase-price */
+type PriceWay = 'items' | 'total' | 'discount';
+const PRICE_WAYS: { key: PriceWay; label: string }[] = [
+  { key: 'items', label: 'سعر كل بند' },
+  { key: 'total', label: 'سعر إجمالي للكل' },
+  { key: 'discount', label: 'خصم على سعر الموقع' },
+];
+
 function RecordPurchaseDialog({ rows, onClose, onDone }: { rows: QueueRow[]; onClose: () => void; onDone: () => void }) {
   const s = useSession();
   const sup = useSupplierOptions(true);
   const wh = useWarehouseOptions(true);
+  const rates = useApi<Record<string, string>>('/fx-rates/current');
   const country = rows[0]?.purchase_country ?? '';
   const currencies = s.list('finance.currencies', ['USD', 'AED', 'CNY']);
+  // the currency the site prices are written in, when it is one; otherwise the usual one of the country
+  const siteCurrencies = [...new Set(rows.map((r) => r.site_currency))];
+  const usual = [siteCurrencies.length === 1 ? siteCurrencies[0] : null, DEFAULT_CURRENCY[country]].find((c) => c && currencies.includes(c)) ?? currencies[0];
   const [idem] = useState(() => newKey('buy'));
+  const num = (v: unknown) => normalizeNumberInput(String(v ?? ''));
+  const pricing = (v: Record<string, any>) => ({
+    lines: rows.map((r) => ({ qty: parseInt(v.qty[r.order_item_id]) || 0, unitCost: v.way === 'items' ? num(v.cost[r.order_item_id]) : '', siteUnit: r.site_unit_price, siteCurrency: r.site_currency, siteFx: r.site_fx_rate })),
+    extra: v.way === 'total' ? { total: num(v.total) } : v.way === 'discount' ? (v.offKind === 'percent' ? { discountPercent: num(v.off) } : { discountAmount: num(v.off) }) : {},
+  });
+  /** exactly what the server will save, or why it cannot be worked out yet */
+  const priceOf = (v: Record<string, any>): { result: PurchaseTotals | null; problem: string | null } => {
+    const { lines, extra } = pricing(v);
+    const fx = Number(num(v.fxRate)) > 0 ? num(v.fxRate) : v.currency === 'USD' ? '1' : rates.data?.[v.currency];
+    if (!fx) return { result: null, problem: rates.data ? `لا يوجد سعر صرف للعملة ${v.currency}. أضفه من المالية ← أسعار الصرف.` : 'جارٍ تحميل سعر الصرف…' };
+    if (lines.some((l) => l.qty < 1)) return { result: null, problem: 'اكتب الكميات أولاً' };
+    if (v.way === 'total' && !(Number(extra.total) > 0)) return { result: null, problem: 'اكتب السعر الإجمالي المدفوع.' };
+    if (v.way === 'discount' && num(v.off) === '') return { result: null, problem: 'اكتب قيمة الخصم.' };
+    try {
+      return { result: purchaseCosts(lines, v.currency, fx, extra), problem: null };
+    } catch (e) {
+      if (e instanceof PurchasePriceError) return { result: null, problem: purchasePriceMessage(e, e.index === null ? undefined : rows[e.index].name) };
+      return { result: null, problem: 'راجع الأرقام' };
+    }
+  };
+  const siteUnit = (r: QueueRow, v: Record<string, any>) => {
+    const fx = Number(num(v.fxRate)) > 0 ? num(v.fxRate) : v.currency === 'USD' ? '1' : rates.data?.[v.currency];
+    return fx || r.site_currency === v.currency ? siteUnitIn({ qty: 1, siteUnit: r.site_unit_price, siteCurrency: r.site_currency, siteFx: r.site_fx_rate }, v.currency, fx ?? 1) : null;
+  };
   const fields: FieldDef[] = [
     { name: 'supplierId', label: 'المورد (اختياري)', type: 'select', options: sup.options, hint: 'بلا مورد: تُعد العملية مدفوعة وقت الشراء ولا تدخل في أرصدة الموردين' },
     { name: 'currency', label: 'عملة الشراء', type: 'select', required: true, options: currencies.map((c) => ({ value: c, label: c })) },
@@ -167,52 +212,97 @@ function RecordPurchaseDialog({ rows, onClose, onDone }: { rows: QueueRow[]; onC
       description="تُثبَّت عملة الشراء وسعر صرفها عند التسجيل ولا تتغير لاحقاً. التكلفة هنا تخص هذه البنود فقط."
       onClose={onClose}
       initial={{
-        supplierId: '', currency: DEFAULT_CURRENCY[country] && currencies.includes(DEFAULT_CURRENCY[country]) ? DEFAULT_CURRENCY[country] : currencies[0], fxRate: '', supplierOrderRef: '', invoiceNumber: '',
+        supplierId: '', currency: usual, fxRate: '', supplierOrderRef: '', invoiceNumber: '',
         supplierTrackingRef: '', expectedArrivalAt: '', destinationWarehouseId: '', notes: '',
         qty: Object.fromEntries(rows.map((r) => [r.order_item_id, String(r.active_qty - r.purchased)])),
-        cost: Object.fromEntries(rows.map((r) => [r.order_item_id, ''])),
+        way: 'items' as PriceWay, cost: Object.fromEntries(rows.map((r) => [r.order_item_id, ''])), total: '', off: '', offKind: 'amount',
       }}
       fields={fields}
       validate={(v) => {
         for (const r of rows) {
           const q = parseInt(v.qty[r.order_item_id]);
           if (!(q >= 1 && q <= r.active_qty - r.purchased)) return `الكمية غير صالحة للبند «${r.name}»`;
-          const c = normalizeNumberInput(String(v.cost[r.order_item_id] ?? ''));
-          if (c === '' || !(Number(c) >= 0)) return `أدخل تكلفة الوحدة للبند «${r.name}»`;
         }
-        return null;
+        return priceOf(v).problem;
       }}
       onSubmit={async (v) => {
+        const { lines, extra } = pricing(v);
         await api.post(
           '/purchases',
           {
-            supplierId: v.supplierId || null, currency: v.currency, fxRate: v.fxRate ? normalizeNumberInput(String(v.fxRate)) : undefined,
+            supplierId: v.supplierId || null, currency: v.currency, fxRate: v.fxRate ? num(v.fxRate) : undefined,
             supplierOrderRef: v.supplierOrderRef || null, invoiceNumber: v.invoiceNumber || null, supplierTrackingRef: v.supplierTrackingRef || null,
             expectedArrivalAt: dayToInstant(v.expectedArrivalAt), destinationWarehouseId: v.destinationWarehouseId || null, notes: v.notes || null,
-            items: rows.map((r) => ({ orderItemId: r.order_item_id, qty: parseInt(v.qty[r.order_item_id]), unitCost: normalizeNumberInput(String(v.cost[r.order_item_id])) })),
+            items: rows.map((r, i) => ({ orderItemId: r.order_item_id, qty: lines[i].qty, unitCost: lines[i].unitCost || undefined })),
+            ...extra,
           },
           { idem },
         );
         onDone();
       }}
     >
-      {(v, set) => (
-        <div className="table-wrap" style={{ marginTop: '1rem' }}>
-          <table className="table stackable">
-            <thead><tr><th>البند</th><th>الطلب</th><th style={{ width: 110 }}>الكمية</th><th style={{ width: 160 }}>تكلفة الوحدة ({v.currency})</th></tr></thead>
-            <tbody>
-              {rows.map((r) => (
-                <tr key={r.order_item_id}>
-                  <td data-label="البند">{r.name}</td>
-                  <td data-label="الطلب"><Ref>{r.order_ref}</Ref></td>
-                  <td data-label="الكمية"><NumberInput aria-label={`كمية ${r.name}`} value={String(v.qty[r.order_item_id] ?? '')} onChange={(x) => set({ qty: { ...v.qty, [r.order_item_id]: x } })} /></td>
-                  <td data-label="تكلفة الوحدة"><NumberInput aria-label={`تكلفة ${r.name}`} value={String(v.cost[r.order_item_id] ?? '')} onChange={(x) => set({ cost: { ...v.cost, [r.order_item_id]: x } })} placeholder="0.00" /></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+      {(v, set) => {
+        const { result, problem } = priceOf(v);
+        const saved = result?.siteTotal ? result.siteTotal.minus(result.total) : null;
+        return (
+          <div className="stack" style={{ marginTop: '1rem' }}>
+            <div className="field">
+              <div className="field-label">كيف تريد كتابة السعر؟</div>
+              <div className="big-actions" role="radiogroup" aria-label="طريقة كتابة السعر">
+                {PRICE_WAYS.map((w) => (
+                  <button key={w.key} type="button" role="radio" aria-checked={v.way === w.key} className={cx('btn', v.way === w.key && 'btn-primary')} onClick={() => set({ way: w.key })}>{w.label}</button>
+                ))}
+              </div>
+            </div>
+            {v.way === 'items' && <p className="small muted" style={{ margin: 0 }}>اكتب السعر الذي دفعته لكل قطعة. البند الذي تتركه فارغاً يأخذ سعر الموقع المكتوب في الطلب.</p>}
+            {v.way === 'total' && (
+              <Field label={`المبلغ الإجمالي المدفوع لكل البنود (${v.currency})`} required hint="يُوزَّع على البنود بحسب سعر الموقع لكل منها.">
+                <NumberInput value={v.total} onChange={(x) => set({ total: x })} placeholder="0.00" />
+              </Field>
+            )}
+            {v.way === 'discount' && (
+              <Field label="الخصم الذي حصلت عليه" required htmlFor="buy-off" hint="يُطرح من مجموع سعر الموقع، ويُحسب سعر الشراء تلقائياً.">
+                <div className="input-group">
+                  <NumberInput id="buy-off" value={v.off} onChange={(x) => set({ off: x })} placeholder={v.offKind === 'percent' ? '10' : '0.00'} />
+                  <Select value={v.offKind} onChange={(x) => set({ offKind: x })} options={[{ value: 'amount', label: v.currency }, { value: 'percent', label: '%' }]} style={{ width: 96 }} aria-label="نوع الخصم" />
+                </div>
+              </Field>
+            )}
+            <div className="table-wrap">
+              <table className="table stackable">
+                <thead><tr><th>البند</th><th>الطلب</th><th style={{ width: 110 }}>الكمية</th><th className="end">سعر الموقع ({v.currency})</th><th style={{ width: 160 }}>سعر الشراء للقطعة ({v.currency})</th></tr></thead>
+                <tbody>
+                  {rows.map((r, i) => {
+                    const site = siteUnit(r, v);
+                    return (
+                      <tr key={r.order_item_id}>
+                        <td data-label="البند">{r.name}</td>
+                        <td data-label="الطلب"><Ref>{r.order_ref}</Ref></td>
+                        <td data-label="الكمية"><NumberInput aria-label={`كمية ${r.name}`} value={String(v.qty[r.order_item_id] ?? '')} onChange={(x) => set({ qty: { ...v.qty, [r.order_item_id]: x } })} /></td>
+                        <td data-label="سعر الموقع" className="end">{site ? <Money v={site.toString()} cur={v.currency} dp={2} /> : <span className="faint">غير مكتوب</span>}</td>
+                        <td data-label="سعر الشراء للقطعة">
+                          {v.way === 'items'
+                            ? <NumberInput aria-label={`تكلفة ${r.name}`} value={String(v.cost[r.order_item_id] ?? '')} onChange={(x) => set({ cost: { ...v.cost, [r.order_item_id]: x } })} placeholder={site ? site.toFixed(2) : '0.00'} />
+                            : result ? <Money v={result.lines[i].unit.toString()} cur={v.currency} dp={2} /> : <span className="faint">—</span>}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <div className="stack-sm" aria-live="polite">
+              {result ? (
+                <>
+                  {result.siteTotal && <div className="spread"><span className="muted">مجموع سعر الموقع</span><Money v={result.siteTotal.toString()} cur={v.currency} /></div>}
+                  {saved && !saved.isZero() && <div className="spread"><span className="muted">{saved.gt(0) ? 'الخصم' : 'زيادة عن سعر الموقع'}</span><Money v={saved.abs().toString()} cur={v.currency} /></div>}
+                  <div className="spread"><strong>إجمالي الشراء</strong><Money v={result.total.toString()} cur={v.currency} strong /></div>
+                </>
+              ) : <span className="small muted">{problem}</span>}
+            </div>
+          </div>
+        );
+      }}
     </FormModal>
   );
 }

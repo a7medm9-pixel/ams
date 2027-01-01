@@ -54,7 +54,7 @@ export const SETTING_DEFS = [
   def({ key: 'orders.purchase_countries', group: 'الطلبات', label: 'بلدان الشراء (رمز ISO)', type: 'list', default: ['AE', 'CN', 'US', 'TR'], schema: z.array(z.string().regex(/^[A-Z]{2}$/)).min(1) }),
   def({ key: 'orders.governorates', group: 'الطلبات', label: 'المحافظات', type: 'list', default: SY_GOVERNORATES, schema: z.array(z.string().min(1).max(60)).min(1) }),
   def({ key: 'orders.default_deposit_ratio', group: 'الطلبات', label: 'نسبة العربون المقترحة (غير ملزمة)', description: 'العربون مرن؛ هذه نسبة مقترحة فقط (0.3333 = الثلث)', type: 'number', default: 0.3333, schema: z.number().min(0).max(1) }),
-  def({ key: 'orders.require_deposit_to_confirm', group: 'الطلبات', label: 'اشتراط اعتماد العربون قبل تأكيد الطلب', type: 'boolean', default: true, schema: z.boolean() }),
+  def({ key: 'orders.require_deposit_to_confirm', group: 'الطلبات', label: 'انتظار تأكيد العربون قبل الشراء', description: 'إذا أُوقف، ينتقل الطلب إلى المشتريات فور موافقة الزبون، ويبقى تأكيد استلام العربون عند حامل الصندوق. إذا فُعّل، ينتظر الطلب اعتماد العربون.', type: 'boolean', default: false, schema: z.boolean() }),
   def({ key: 'orders.sales_discount_limit_pct', group: 'الطلبات', label: 'حد الخصم الذي يمكن للمبيعات تطبيقه دون اعتماد (% من قيمة الطلب)', type: 'number', default: 0, schema: z.number().min(0).max(100) }),
   def({ key: 'orders.allow_edit_after_purchase', group: 'الطلبات', label: 'السماح بتعديل كميات/أسعار البنود بعد الشراء', type: 'boolean', default: false, schema: z.boolean() }),
 

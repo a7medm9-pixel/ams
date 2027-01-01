@@ -39,7 +39,7 @@ export function ConsentAlert({ consent: c, confirmed, onWaive }: { consent?: Con
         {onWaive && <> <button type="button" className="btn btn-sm" onClick={onWaive}>متابعة باستثناء</button></>}
       </Alert>
     );
-  return <Alert tone="info">الطلب بانتظار موافقة الزبون على التفاصيل والسياسة. أرسل له الرابط من زر «إرسال للزبون للموافقة».</Alert>;
+  return <Alert tone="info">الطلب بانتظار موافقة الزبون على التفاصيل والسياسة. أرسل له الرابط من زر «إرسال للزبون للموافقة». عندما يوافق ينتقل الطلب إلى المشتريات مباشرة.</Alert>;
 }
 
 export function ConsentCard({ orderId, consent: c }: { orderId: string; consent?: Consent | null }) {
